@@ -1,0 +1,146 @@
+"""Xử lý tin nhắn đến và các lần chạy theo lịch."""
+
+import logging
+from datetime import date, datetime, time
+
+from . import config, parser, store, tasks, zalo
+
+log = logging.getLogger("nhacviec")
+
+
+def _date(s: str | None) -> date | None:
+    try:
+        return date.fromisoformat(s) if s else None
+    except ValueError:
+        return None
+
+
+def _time(s: str | None) -> time | None:
+    try:
+        return time.fromisoformat(s) if s else None
+    except ValueError:
+        return None
+
+
+def apply(parsed: dict, state: dict, ref: datetime) -> str:
+    """Thực hiện ý định đã phân tích, trả về câu trả lời cho người dùng."""
+    action = parsed.get("action")
+    today = ref.date()
+
+    if action == "add":
+        added = []
+        for item in parsed.get("tasks", []):
+            day = _date(item.get("date"))
+            if not day or not item.get("title"):
+                continue
+            t = tasks.add_task(state, item["title"], day, _time(item.get("time")),
+                               item.get("remind_before_minutes") or None, ref)
+            added.append(t)
+        if not added:
+            return "Mình chưa rõ ngày của việc này. Bạn ghi thêm ngày giúp mình nhé, ví dụ \"họp 9h sáng mai\"."
+        lines = ["Đã lưu:"]
+        for t in added:
+            lines.append("• " + tasks.fmt_task(t, today))
+            if t["reminders"]:
+                lines.append("  Nhắc: " + ", ".join(r["label"] for r in t["reminders"]))
+        lines.append("Sai thì nhắn \"xoá <số>\" hoặc \"dời việc <số> sang ...\".")
+        return "\n".join(lines)
+
+    if action == "list":
+        return tasks.fmt_list(state, parsed.get("list_range") or "all", ref)
+
+    ids = parsed.get("task_ids") or []
+    if action in ("done", "delete", "reschedule") and not ids:
+        return "Bạn nói rõ số thứ tự của việc giúp mình nhé (xem bằng lệnh \"ds\")."
+
+    if action == "done":
+        done = tasks.mark_done(state, ids, ref)
+        if not done:
+            return "Không tìm thấy việc đang mở với số đó."
+        left = len(tasks.select(state, "today", ref))
+        msg = "👍 Đã xong: " + "; ".join(f"#{t['id']} {t['title']}" for t in done)
+        return msg + (f"\nHôm nay còn {left} việc." if left else "\nHôm nay không còn việc nào. Tuyệt!")
+
+    if action == "delete":
+        gone = tasks.delete(state, ids)
+        if not gone:
+            return "Không tìm thấy việc với số đó."
+        return "🗑 Đã xoá: " + "; ".join(f"#{t['id']} {t['title']}" for t in gone)
+
+    if action == "reschedule":
+        new_day, new_time = _date(parsed.get("new_date")), _time(parsed.get("new_time"))
+        if not new_day and not new_time:
+            return "Bạn muốn dời sang ngày giờ nào?"
+        lines = []
+        for i in ids:
+            t = state["tasks"].get(str(i))
+            if t:
+                tasks.reschedule(t, new_day, new_time, keep_time=new_time is None, ref=ref)
+                lines.append("• " + tasks.fmt_task(t, today))
+        return ("Đã dời:\n" + "\n".join(lines)) if lines else "Không tìm thấy việc với số đó."
+
+    if action == "help":
+        return parser.HELP
+
+    return parsed.get("reply") or parser.HELP
+
+
+def handle_update(update: dict, client=None) -> None:
+    """Xử lý một sự kiện webhook của Zalo Bot."""
+    msg = update.get("message") or {}
+    chat_id = str((msg.get("chat") or {}).get("id") or "")
+    if not chat_id:
+        return
+    if config.OWNER_CHAT_ID and chat_id != config.OWNER_CHAT_ID:
+        log.info("Bỏ qua tin từ người lạ %s", chat_id)
+        return
+    if not config.OWNER_CHAT_ID:
+        zalo.send_message(chat_id, f"Mã chat của bạn là {chat_id}. Hãy đặt biến OWNER_CHAT_ID = {chat_id} trên Vercel rồi triển khai lại.")
+        return
+
+    state = store.load()
+    if store.already_seen(state, "msg:" + str(msg.get("message_id", ""))):
+        return
+    text = (msg.get("text") or "").strip()
+    if update.get("event_name") != "message.text.received" or not text:
+        reply = "Hiện mình chỉ hiểu tin nhắn chữ. Bạn gõ việc cần nhớ giúp mình nhé."
+    else:
+        ref = tasks.now()
+        try:
+            reply = apply(parser.parse(text, state, ref, client), state, ref)
+        except Exception:
+            log.exception("Lỗi khi xử lý tin nhắn")
+            reply = "Mình gặp lỗi khi hiểu tin này. Bạn thử lại sau ít phút, hoặc dùng lệnh ngắn như \"ds\", \"xong 3\"."
+    store.save(state)
+    zalo.send_message(chat_id, reply)
+
+
+def run_tick(ref: datetime | None = None) -> int:
+    """Gửi các lần nhắc tới hạn. Trả về số tin đã gửi."""
+    ref = ref or tasks.now()
+    if tasks.is_quiet(ref) or not config.OWNER_CHAT_ID:
+        return 0
+    state = store.load()
+    sent = 0
+    for task, rem in tasks.due_reminders(state, ref):
+        zalo.send_message(config.OWNER_CHAT_ID, tasks.fmt_reminder(task, rem, ref))
+        rem["sent"] = True
+        sent += 1
+    tasks.cleanup(state, ref)
+    store.save(state)
+    return sent
+
+
+def run_once(kind: str, execution_id: str, ref: datetime | None = None) -> bool:
+    """Tóm tắt sáng ("morning") hoặc nhắc 2 giờ/lần ("nag"), mỗi lần chạy chỉ gửi một tin."""
+    ref = ref or tasks.now()
+    if not config.OWNER_CHAT_ID:
+        return False
+    state = store.load()
+    if store.already_seen(state, f"{kind}:{execution_id}"):
+        return False
+    text = tasks.morning_text(state, ref) if kind == "morning" else tasks.nag_text(state, ref)
+    store.save(state)
+    if text:
+        zalo.send_message(config.OWNER_CHAT_ID, text)
+    return bool(text)

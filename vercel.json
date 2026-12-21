@@ -1,0 +1,26 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "functions": {
+    "app.py": {
+      "maxDuration": 60,
+      "excludeFiles": "{tests/**,scripts/**}"
+    }
+  },
+  "schedules": {
+    "tick": {
+      "schedule": "*/15 * * * *",
+      "timezone": "Asia/Ho_Chi_Minh",
+      "path": "/api/tick"
+    },
+    "morning": {
+      "schedule": "0 5 * * *",
+      "timezone": "Asia/Ho_Chi_Minh",
+      "path": "/api/morning"
+    },
+    "nag": {
+      "schedule": "0 7-21/2 * * *",
+      "timezone": "Asia/Ho_Chi_Minh",
+      "path": "/api/nag"
+    }
+  }
+}
