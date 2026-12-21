@@ -25,6 +25,20 @@ class FakeClaude:
         return SimpleNamespace(stop_reason="end_turn", content=[block])
 
 
+class FakeOpenAI:
+    """Giả lập API OpenAI Responses."""
+
+    def __init__(self, payload: dict | None, status: str = "completed"):
+        self.payload, self.status = payload, status
+        self.calls = []
+        self.responses = SimpleNamespace(create=self._create)
+
+    def _create(self, **kw):
+        self.calls.append(kw)
+        text = json.dumps(self.payload) if self.payload is not None else ""
+        return SimpleNamespace(status=self.status, output_text=text)
+
+
 def add_payload(*items):
     d = parser.empty("add")
     d["tasks"] = [dict(title=t, date=dd, time=tt, remind_before_minutes=r) for t, dd, tt, r in items]
@@ -105,7 +119,8 @@ def _update(text, mid="m1", chat="owner123"):
             "message": {"chat": {"id": chat}, "text": text, "message_id": mid}}
 
 
-def test_message_flow_add_list_done(fresh):
+def test_message_flow_add_list_done(fresh, monkeypatch):
+    monkeypatch.setattr(config, "AI_PROVIDER", "anthropic")
     claude = FakeClaude(add_payload(("Họp phòng ở P.302", "2026-12-22", "09:00", [])))
     bot.handle_update(_update("họp phòng 9h sáng mai ở P.302"), client=claude)
     assert "Đã lưu" in fresh[-1][1] and "#1 Họp phòng ở P.302" in fresh[-1][1]
@@ -144,3 +159,20 @@ def test_webhook_and_cron_auth(fresh):
     assert r.status_code == 200 and "Cách dùng" in fresh[-1][1]
     assert c.post("/api/tick").status_code == 401
     assert c.post("/api/tick", headers={"Authorization": "Bearer cron-secret-for-tests"}).status_code == 200
+
+
+def test_openai_is_default_provider_and_uses_strict_schema(fresh):
+    assert config.AI_PROVIDER == "openai" and config.OPENAI_MODEL == "gpt-6-luna"
+    ai = FakeOpenAI(add_payload(("Nộp báo cáo", "2026-12-25", "17:00", [120])))
+    bot.handle_update(_update("nộp báo cáo 5h chiều thứ 6, nhắc trước 2 tiếng"), client=ai)
+    assert "Nộp báo cáo" in fresh[-1][1] and "trước 2 giờ" in fresh[-1][1]
+    fmt = ai.calls[0]["text"]["format"]
+    assert fmt["strict"] is True and fmt["type"] == "json_schema"
+    assert "anyOf" not in json.dumps(fmt["schema"])
+    assert fmt["schema"]["properties"]["new_time"]["type"] == ["string", "null"]
+    assert "Thời điểm hiện tại" in ai.calls[0]["input"]
+
+
+def test_openai_refusal_or_incomplete_gives_friendly_reply(fresh):
+    bot.handle_update(_update("???abc", "r1"), client=FakeOpenAI(None, status="incomplete"))
+    assert "không xử lý được" in fresh[-1][1]
