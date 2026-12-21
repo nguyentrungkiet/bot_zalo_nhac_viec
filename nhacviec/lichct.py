@@ -141,8 +141,9 @@ def fetch(url: str) -> bytes:
     return r.content
 
 
-def sync(state: dict, ref: datetime, client=None, get=fetch) -> str:
+def sync(state: dict, ref: datetime, client=None, get=None) -> str:
     """Kiểm tra các tuần mới nhất. Trả về tin báo cho người dùng, hoặc "" nếu không có gì mới."""
+    get = get or fetch
     lc = state.setdefault("lichct", {"pdf": {}, "keys": {}, "tasks": {}})
     base = config.LICH_CT_URL
     posts = list_posts(get(base).decode("utf-8", "replace"), base, config.LICH_CT_WEEKS)
@@ -159,7 +160,7 @@ def sync(state: dict, ref: datetime, client=None, get=fetch) -> str:
         out = parser.ai_json(SYSTEM, f"Tiêu đề: {title}\n\n{pdf_text(data)}", SCHEMA,
                              "lich_cong_tac", state, ref, client)
         if out is None:
-            continue
+            raise RuntimeError("AI không tách được lịch từ PDF")
         keys = []
         for ev in out.get("events", []):
             if not matches(ev):

@@ -22,7 +22,12 @@ def _cron_ok(request: Request) -> bool:
 
 @app.get("/")
 def health():
-    return {"ok": True, "bot": "nhac-viec-zalo"}
+    # Chỉ trả loại nơi lưu và giờ chạy gần nhất của các lịch, không lộ dữ liệu việc.
+    try:
+        runs = {k: v for k, v in store.load().get("runs", {}).items() if k != "lichct_error"}
+    except Exception:
+        runs = None
+    return {"ok": True, "bot": "nhac-viec-zalo", "storage": store.backend(), "runs": runs}
 
 
 @app.post("/api/zalo")

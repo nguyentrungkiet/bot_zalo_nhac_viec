@@ -38,9 +38,11 @@ REPEAT_REMIND_MINUTES = [
 QUIET_START = int(_env("QUIET_START", "21"))
 QUIET_END = int(_env("QUIET_END", "5"))
 
-# Upstash Redis: Vercel Marketplace đặt KV_REST_API_*, Upstash đặt UPSTASH_REDIS_REST_*.
-REDIS_URL = _env("KV_REST_API_URL") or _env("UPSTASH_REDIS_REST_URL")
-REDIS_TOKEN = _env("KV_REST_API_TOKEN") or _env("UPSTASH_REDIS_REST_TOKEN")
+# Nơi lưu dữ liệu. Upstash (REST): Vercel Marketplace đặt KV_REST_API_*, Upstash đặt UPSTASH_REDIS_REST_*.
+# Redis thường (giao thức redis:// hoặc rediss://, ví dụ "Redis" trên Vercel Marketplace): REDIS_URL hoặc KV_URL.
+REST_URL = _env("KV_REST_API_URL") or _env("UPSTASH_REDIS_REST_URL")
+REST_TOKEN = _env("KV_REST_API_TOKEN") or _env("UPSTASH_REDIS_REST_TOKEN")
+TCP_URL = next((u for u in (_env("REDIS_URL"), _env("KV_URL")) if u.startswith(("redis://", "rediss://"))), "")
 
 # Giá AI để ước tính chi phí, USD cho mỗi 1 triệu token. Mặc định là giá gpt-6-luna
 # (https://developers.openai.com/api/docs/pricing). Đổi mô hình thì sửa hai biến này.
