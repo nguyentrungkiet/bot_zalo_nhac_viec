@@ -640,3 +640,62 @@ def test_calendar_secret_falls_back_to_gmail_secret(monkeypatch):
     finally:
         monkeypatch.delenv("GMAIL_SECRET")
         importlib.reload(config)
+
+
+# ---------- Nơi lưu dữ liệu và trạng thái ----------
+
+def test_storage_backend_detection(monkeypatch):
+    monkeypatch.setattr(config, "REST_URL", "")
+    monkeypatch.setattr(config, "REST_TOKEN", "")
+    monkeypatch.setattr(config, "TCP_URL", "")
+    assert store.backend() == "memory"
+    monkeypatch.setattr(config, "TCP_URL", "rediss://default:x@host:6379")
+    assert store.backend() == "redis"
+    monkeypatch.setattr(config, "REST_URL", "https://x.upstash.io")
+    monkeypatch.setattr(config, "REST_TOKEN", "t")
+    assert store.backend() == "upstash"
+
+
+def test_tcp_redis_url_read_from_env(monkeypatch):
+    import importlib
+    monkeypatch.setenv("REDIS_URL", "redis://default:pw@redis.example:6379")
+    cfg = importlib.reload(config)
+    try:
+        assert cfg.TCP_URL == "redis://default:pw@redis.example:6379"
+        monkeypatch.setenv("REDIS_URL", "https://not-a-redis-url")
+        assert importlib.reload(config).TCP_URL == ""
+    finally:
+        monkeypatch.delenv("REDIS_URL")
+        importlib.reload(config)
+
+
+def test_status_and_health_show_runs(fresh, monkeypatch):
+    from nhacviec import lichct
+    bot.run_tick(datetime(2026, 12, 22, 9, 0, tzinfo=TZ))
+    data = TestClient(app_module.app).get("/").json()
+    assert data["storage"] == "memory"
+    assert data["runs"]["tick"] == "2026-12-22T09:00:00+07:00"
+
+    def boom(state, ref, client=None):
+        raise ConnectionError("không kết nối được")
+    monkeypatch.setattr(lichct, "sync", boom)
+    assert not bot.run_lichct("x1", datetime(2026, 12, 22, 6, 0, tzinfo=TZ))
+    bot.handle_update(_update("trạng thái", "s1"))
+    text = fresh[-1][1]
+    assert "bộ nhớ tạm" in text
+    assert "Nhắc 15 phút/lần: 09:00 22/12" in text
+    assert "Đọc lịch công tác: 06:00 22/12" in text
+    assert "Tóm tắt 5:00: chưa chạy" in text
+    assert "ConnectionError" in text
+
+
+def test_lichct_ai_failure_is_reported(monkeypatch):
+    from nhacviec import lichct
+    monkeypatch.setattr(config, "LICH_CT_WEEKS", 1)
+    monkeypatch.setattr(lichct, "pdf_text", lambda data: data.decode())
+    state = store.empty_state()
+    monkeypatch.setattr(lichct, "fetch", FakeSite())
+    text, err = bot._sync_lichct(state, REF, FakeOpenAI(None, status="incomplete"))
+    assert err == "RuntimeError" and "AI không tách được" in state["runs"]["lichct_error"]
+    # PDF chưa được ghi nhận nên lần sau sẽ thử lại
+    assert state["lichct"]["pdf"] == {}

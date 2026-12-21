@@ -108,6 +108,7 @@ HELP = """Cách dùng bot nhắc việc:
 • Tổng kết tuần: "tổng kết tuần" (bot cũng tự gửi lúc 20:00 Chủ nhật)
 • Thống kê tháng: "thống kê tháng", "thống kê tháng trước" (tự gửi 8:00 ngày 1 hằng tháng)
 • Xem token và tiền AI đã tốn: "chi phí"
+• Kiểm tra bot (lưu dữ liệu, lần chạy gần nhất): "trạng thái"
 • Lịch công tác trường: bot tự đọc 6:00 và 17:00, thêm lịch có tên bạn, nhắc trước 3 giờ; xem ngay: "lịch công tác"
 • Nhắc thư Gmail mới (cần cài Apps Script): "tắt gmail" / "bật gmail"
 Bot nhắc trước 1 ngày và 1 giờ (việc lặp lại: trước 30 phút và đúng giờ), báo ngay khi việc quá hạn,
@@ -138,6 +139,7 @@ QUICK_MONTH = {"thống kê tháng": "month", "thong ke thang": "month", "thốn
                "thống kê tháng trước": "last_month", "thong ke thang truoc": "last_month"}
 SNOOZE_RE = re.compile(r"^(?:hoãn|hoan|snooze|nhắc lại sau|nhac lai sau)(?:\s+(?:việc\s+)?#?(\d+))?"
                        r"(?:\s+(\d+)\s*(phút|phut|ph|p|m|tiếng|tieng|giờ|gio|h|g))?$")
+QUICK_STATUS = {"trạng thái", "trang thai", "status", "/status", "kiểm tra bot", "kiem tra bot"}
 QUICK_HELP = {"help", "/help", "/start", "hướng dẫn", "huong dan", "?", "giúp", "trợ giúp"}
 
 
@@ -158,6 +160,8 @@ def quick_parse(text: str) -> dict | None:
     m = NOTE_RE.match(text.strip())
     if m and not re.match(r"^(ghi chú|ghi chu)\s+\d", t):
         return empty("note", note_text=(m.group(1) or m.group(2)).strip())
+    if t in QUICK_STATUS:
+        return empty("status")
     if t in QUICK_MONTH:
         return empty(QUICK_MONTH[t])
     m = SNOOZE_RE.match(t)

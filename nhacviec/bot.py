@@ -116,17 +116,58 @@ def apply(parsed: dict, state: dict, ref: datetime, client=None) -> str:
         return stats.month_text(state, ref, *stats.previous_month(ref))
 
     if action == "lichct":
-        try:
-            news = lichct.sync(state, ref, client)
-        except Exception:
-            log.exception("Lỗi đọc lịch công tác")
-            news = "Mình chưa đọc được trang lịch công tác lúc này, sẽ thử lại vào lần kiểm tra sau."
+        news, err = _sync_lichct(state, ref, client)
+        if err:
+            news = f"Mình chưa đọc được trang lịch công tác lúc này ({err}). Bot sẽ thử lại lần kiểm tra sau."
         return (news + "\n\n" if news else "Không có lịch công tác mới.\n") + lichct.upcoming(state, ref)
+
+    if action == "status":
+        return status_text(state, ref)
 
     if action in ("gmail_off", "gmail_on"):
         return gmail.set_muted(state, action == "gmail_off")
 
     return parsed.get("reply") or parser.HELP
+
+
+RUN_LABELS = {"tick": "Nhắc 15 phút/lần", "morning": "Tóm tắt 5:00", "nag": "Nhắc 2 giờ/lần",
+              "week": "Tổng kết tuần", "month": "Thống kê tháng", "lichct": "Đọc lịch công tác"}
+
+
+def _mark(state: dict, kind: str, ref: datetime) -> None:
+    state.setdefault("runs", {})[kind] = ref.isoformat()
+
+
+def _sync_lichct(state: dict, ref: datetime, client=None) -> tuple[str, str]:
+    """Đọc lịch công tác, ghi lại lỗi để lệnh "trạng thái" hiện ra. Trả (tin báo, lỗi)."""
+    _mark(state, "lichct", ref)
+    runs = state.setdefault("runs", {})
+    try:
+        text = lichct.sync(state, ref, client)
+    except Exception as e:  # mạng, PDF, AI
+        log.exception("Lỗi đọc lịch công tác")
+        runs["lichct_error"] = f"{ref:%H:%M %d/%m}: {type(e).__name__}: {str(e)[:150]}"
+        return "", type(e).__name__
+    runs.pop("lichct_error", None)
+    return text, ""
+
+
+def status_text(state: dict, ref: datetime) -> str:
+    kind = store.backend()
+    lines = ["⚙️ Trạng thái bot:"]
+    if kind == "memory":
+        lines.append("⚠️ Lưu dữ liệu: bộ nhớ tạm. Việc sẽ MẤT mỗi khi Vercel khởi động lại. "
+                     "Cần nối Redis (Vercel > Storage) rồi Redeploy.")
+    else:
+        lines.append(f"✅ Lưu dữ liệu: {'Upstash Redis' if kind == 'upstash' else 'Redis'}")
+    lines.append(f"• Việc đang mở: {len(tasks.open_tasks(state))}, ghi chú: {len(state.get('notes', []))}")
+    runs = state.get("runs", {})
+    for key, label in RUN_LABELS.items():
+        at = runs.get(key)
+        lines.append(f"• {label}: " + (f"{datetime.fromisoformat(at):%H:%M %d/%m}" if at else "chưa chạy"))
+    if runs.get("lichct_error"):
+        lines.append(f"⚠️ Lỗi lịch công tác gần nhất: {runs['lichct_error']}")
+    return "\n".join(lines)
 
 
 def _snooze(state: dict, ids: list[int], minutes: int, ref: datetime) -> str:
@@ -185,10 +226,12 @@ def run_tick(ref: datetime | None = None) -> int:
         return 0
     if tasks.is_quiet(ref):
         state = store.load()
+        _mark(state, "tick", ref)
         tasks.roll_recurring(state, ref)
         store.save(state)
         return 0
     state = store.load()
+    _mark(state, "tick", ref)
     sent = 0
     for task, rem in tasks.due_reminders(state, ref):
         zalo.send_message(config.OWNER_CHAT_ID, tasks.fmt_reminder(task, rem, ref))
@@ -216,6 +259,7 @@ def run_once(kind: str, execution_id: str, ref: datetime | None = None) -> bool:
     state = store.load()
     if store.already_seen(state, f"{kind}:{execution_id}"):
         return False
+    _mark(state, kind, ref)
     tasks.roll_recurring(state, ref)
     tasks.expire_auto(state, ref)
     if kind == "week":
@@ -260,11 +304,7 @@ def run_lichct(execution_id: str, ref: datetime | None = None, client=None) -> b
     state = store.load()
     if store.already_seen(state, f"lichct:{execution_id}"):
         return False
-    try:
-        text = lichct.sync(state, ref, client)
-    except Exception:
-        log.exception("Lỗi đọc lịch công tác")
-        text = ""
+    text, _ = _sync_lichct(state, ref, client)
     store.save(state)
     if text:
         zalo.send_message(config.OWNER_CHAT_ID, text)

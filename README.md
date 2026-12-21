@@ -55,6 +55,10 @@ Gói Hobby của Vercel cho lịch chạy lệch tối đa 15 phút, nên tin nh
    Giá dùng để ước tính chi phí: `PRICE_INPUT_PER_M` (mặc định `0.10`), `PRICE_OUTPUT_PER_M` (mặc định `0.50`), tính bằng USD cho 1 triệu token, đúng giá `gpt-6-luna`; `USD_VND` (mặc định `26300`). Đổi mô hình thì sửa giá theo https://developers.openai.com/api/docs/pricing.
    Muốn dùng Claude thay OpenAI: đặt `AI_PROVIDER=anthropic`, `ANTHROPIC_API_KEY`, và tuỳ chọn `ANTHROPIC_MODEL` (mặc định `claude-opus-5-5`, hoặc `claude-haiku-5-5` cho rẻ).
 3. **Upstash Redis:** trong dự án Vercel, mở tab Storage, chọn Upstash for Redis (gói Free), kết nối vào dự án. Vercel tự thêm `KV_REST_API_URL` và `KV_REST_API_TOKEN`. Sau đó Redeploy.
+   Bot cũng nhận Redis thường qua `REDIS_URL` hoặc `KV_URL` (dạng `redis://` hoặc `rediss://`, ví dụ khi chọn "Redis" trên Marketplace).
+   **Bắt buộc phải có một trong hai**: nếu không, bot lưu tạm trong bộ nhớ và mất hết việc mỗi khi Vercel khởi động lại.
+   Kiểm tra bằng cách mở `https://<tên-dự-án>.vercel.app/` (trường `storage` phải là `upstash` hoặc `redis`, không phải `memory`)
+   hoặc nhắn bot `trạng thái`.
 4. **Webhook:** chạy một lần (thay địa chỉ bằng tên miền Vercel của bạn):
 
    ```bash

@@ -32,13 +32,27 @@ class MemoryRedis:
 _client = None
 
 
+def backend() -> str:
+    """"upstash", "redis" hoặc "memory". "memory" nghĩa là dữ liệu mất khi Vercel khởi động lại."""
+    if config.REST_URL and config.REST_TOKEN:
+        return "upstash"
+    if config.TCP_URL:
+        return "redis"
+    return "memory"
+
+
 def client():
     global _client
     if _client is None:
-        if config.REDIS_URL and config.REDIS_TOKEN:
+        kind = backend()
+        if kind == "upstash":
             from upstash_redis import Redis
 
-            _client = Redis(url=config.REDIS_URL, token=config.REDIS_TOKEN)
+            _client = Redis(url=config.REST_URL, token=config.REST_TOKEN)
+        elif kind == "redis":
+            import redis
+
+            _client = redis.Redis.from_url(config.TCP_URL, decode_responses=True, socket_timeout=10)
         else:
             _client = MemoryRedis()
     return _client
