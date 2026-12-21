@@ -220,3 +220,102 @@ def test_old_days_trimmed_but_total_kept():
 
 def test_quick_cost_command():
     assert parser.quick_parse("Chi phí")["action"] == "cost"
+
+
+# ---------- Việc lặp lại, trễ hạn, tổng kết tuần, ghi chú ----------
+
+EXCEPT_FRI = {"freq": "weekdays", "weekdays": [0, 1, 2, 3, 5, 6], "monthday": None}
+
+
+def test_recurring_every_evening_except_friday():
+    state = store.empty_state()
+    # Thứ Năm 24/12/2026, 21:00: lần 20:00 hôm nay đã qua, thứ Sáu bị loại, nên lần đầu là thứ Bảy 26/12.
+    ref = datetime(2026, 12, 24, 21, 0, tzinfo=TZ)
+    t = tasks.add_task(state, "Điểm danh học sinh", date(2026, 12, 24), time(20, 0), None, ref, EXCEPT_FRI)
+    assert tasks.due_of(t) == datetime(2026, 12, 26, 20, 0, tzinfo=TZ)
+    assert [r["label"] for r in t["reminders"]] == ["trước 30 phút", "đến giờ"]
+    assert "🔁 hằng ngày trừ T6" in tasks.fmt_task(t, ref.date())
+    # Xong lần thứ Bảy thì chuyển sang Chủ nhật.
+    tasks.mark_done(state, [t["id"]], datetime(2026, 12, 26, 20, 30, tzinfo=TZ))
+    assert tasks.due_of(t) == datetime(2026, 12, 27, 20, 0, tzinfo=TZ) and not t["done"]
+    assert len(t["history"]) == 1
+
+
+def test_recurring_without_time_defaults_to_evening_and_monthly():
+    state = store.empty_state()
+    t = tasks.add_task(state, "Chấm công trợ giảng", date(2026, 12, 22), None, None, REF,
+                       {"freq": "weekdays", "weekdays": [], "monthday": None})
+    assert tasks.due_of(t) == datetime(2026, 12, 22, 20, 0, tzinfo=TZ)
+    assert tasks.repeat_label(t["repeat"]) == "hằng ngày"
+    m = tasks.add_task(state, "Đóng tiền điện", date(2026, 12, 21), time(9, 0), None, REF,
+                       {"freq": "monthly", "weekdays": [], "monthday": 31})
+    # Đã qua 21/12, lần tới là 31/12; tháng 2 sẽ là ngày cuối tháng.
+    assert tasks.due_of(m) == datetime(2026, 12, 31, 9, 0, tzinfo=TZ)
+    assert tasks.matches(m["repeat"], date(2027, 2, 28))
+
+
+def test_missed_recurring_rolls_forward_and_overdue_alert_once(fresh):
+    state = store.empty_state()
+    t = tasks.add_task(state, "Điểm danh", date(2026, 12, 22), time(20, 0), None, REF, EXCEPT_FRI)
+    once = tasks.add_task(state, "Nộp báo cáo", date(2026, 12, 22), time(17, 0), None, REF)
+    store.save(state)
+    bot.run_tick(datetime(2026, 12, 22, 20, 15, tzinfo=TZ))
+    alert = [m for _, m in fresh if "quá hạn" in m]
+    assert len(alert) == 1 and "Nộp báo cáo" in alert[0] and "Điểm danh" in alert[0]
+    bot.run_tick(datetime(2026, 12, 22, 20, 30, tzinfo=TZ))
+    assert len([m for _, m in fresh if "quá hạn" in m]) == 1
+    # Qua ngày (giờ yên tĩnh) thì việc lặp lại sang lần kế tiếp, việc thường vẫn quá hạn.
+    bot.run_tick(datetime(2026, 12, 23, 0, 15, tzinfo=TZ))
+    s2 = store.load()
+    assert tasks.due_of(s2["tasks"][str(t["id"])]) == datetime(2026, 12, 23, 20, 0, tzinfo=TZ)
+    assert tasks.due_of(s2["tasks"][str(once["id"])]) < datetime(2026, 12, 23, tzinfo=TZ)
+
+
+def test_add_recurring_via_ai(fresh):
+    p = parser.empty("add")
+    p["tasks"] = [dict(title="Điểm danh học sinh và chấm công trợ giảng", date="2026-12-21",
+                       time="20:00", remind_before_minutes=[], repeat=EXCEPT_FRI)]
+    ai = FakeOpenAI(p)
+    bot.handle_update(_update("điểm danh học sinh và chấm công trợ giảng mỗi tối trừ thứ 6", "rp"), client=ai)
+    assert "🔁 hằng ngày trừ T6" in fresh[-1][1]
+    schema = ai.calls[0]["text"]["format"]["schema"]
+    rep = schema["properties"]["tasks"]["items"]["properties"]["repeat"]
+    assert rep["properties"]["monthday"]["type"] == ["integer", "null"]
+
+
+def test_notes_quick_commands(fresh):
+    assert parser.quick_parse("ghi chú: mua mực in")["note_text"] == "mua mực in"
+    assert parser.quick_parse("gc gọi lại cho phụ huynh bé An")["note_text"] == "gọi lại cho phụ huynh bé An"
+    assert parser.quick_parse("ghi chú")["action"] == "notes"
+    assert parser.quick_parse("xoá ghi chú 1")["action"] == "delete_note"
+    assert parser.quick_parse("xoá 1")["action"] == "delete"
+    bot.handle_update(_update("ghi chú: mua mực in", "n1"))
+    assert "Đã ghi chú [1]: mua mực in" in fresh[-1][1]
+    bot.handle_update(_update("ghi chú", "n2"))
+    assert "[1] mua mực in" in fresh[-1][1]
+    bot.handle_update(_update("xoá ghi chú 1", "n3"))
+    assert "Đã xoá ghi chú" in fresh[-1][1]
+    assert store.load()["notes"] == []
+
+
+def test_week_summary(fresh):
+    state = store.empty_state()
+    ref = datetime(2026, 12, 27, 20, 0, tzinfo=TZ)  # Chủ nhật
+    t = tasks.add_task(state, "Điểm danh", date(2026, 12, 21), time(20, 0), None,
+                       datetime(2026, 12, 21, 8, 0, tzinfo=TZ), {"freq": "weekdays", "weekdays": [], "monthday": None})
+    for d in (21, 22, 23):
+        tasks.mark_done(state, [t["id"]], datetime(2026, 12, d, 20, 5, tzinfo=TZ))
+    r = tasks.add_task(state, "Nộp báo cáo", date(2026, 12, 24), time(17, 0), None, REF)
+    tasks.mark_done(state, [r["id"]], datetime(2026, 12, 24, 16, 0, tzinfo=TZ))
+    tasks.add_task(state, "Việc trễ", date(2026, 12, 25), time(9, 0), None, REF)
+    tasks.add_task(state, "Họp đầu năm", date(2027, 1, 2), time(9, 0), None, REF)
+    notes_mod = __import__("nhacviec.notes", fromlist=["add"])
+    notes_mod.add(state, "mua mực in", ref)
+    store.save(state)
+    assert bot.run_once("week", "w-1", ref)
+    text = fresh[-1][1]
+    assert "Tổng kết tuần (21/12 đến 27/12)" in text
+    assert "Đã xong 4 lần" in text and "Điểm danh (x3)" in text
+    assert "1 việc quá hạn" in text and "Việc trễ" in text
+    assert "Họp đầu năm" in text and "1 ghi chú" in text
+    assert parser.quick_parse("tổng kết tuần")["action"] == "week"

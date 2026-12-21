@@ -54,3 +54,10 @@ def nag(request: Request):
     if not _cron_ok(request):
         return JSONResponse({"error": "unauthorized"}, status_code=401)
     return {"sent": bot.run_once("nag", request.headers.get("ce-id", ""))}
+
+
+@app.api_route("/api/week", methods=["GET", "POST"])
+def week(request: Request):
+    if not _cron_ok(request):
+        return JSONResponse({"error": "unauthorized"}, status_code=401)
+    return {"sent": bot.run_once("week", request.headers.get("ce-id", ""))}

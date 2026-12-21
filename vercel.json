@@ -21,6 +21,11 @@
       "schedule": "0 7-21/2 * * *",
       "timezone": "Asia/Ho_Chi_Minh",
       "path": "/api/nag"
+    },
+    "week": {
+      "schedule": "0 20 * * 0",
+      "timezone": "Asia/Ho_Chi_Minh",
+      "path": "/api/week"
     }
   }
 }
