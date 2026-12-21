@@ -31,6 +31,11 @@
       "schedule": "0 6,17 * * *",
       "timezone": "Asia/Ho_Chi_Minh",
       "path": "/api/lichct"
+    },
+    "month": {
+      "schedule": "0 8 1 * *",
+      "timezone": "Asia/Ho_Chi_Minh",
+      "path": "/api/month"
     }
   }
 }

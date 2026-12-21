@@ -233,7 +233,7 @@ def due_reminders(state: dict, ref: datetime, lookahead_min: int = 7) -> list[tu
         for r in task["reminders"]:
             if r["sent"] or datetime.fromisoformat(r["at"]) > limit:
                 continue
-            if task["done"] or due_of(task) < ref:
+            if task["done"] or (due_of(task) < ref and not r.get("snooze")):
                 r["sent"] = True
                 continue
             out.append((task, r))
@@ -242,7 +242,21 @@ def due_reminders(state: dict, ref: datetime, lookahead_min: int = 7) -> list[tu
 
 
 def fmt_reminder(task: dict, rem: dict, ref: datetime) -> str:
-    return f"🔔 Nhắc việc ({rem['label']}):\n{fmt_task(task, ref.date())}\nXong thì nhắn: xong {task['id']}"
+    return (f"🔔 Nhắc việc ({rem['label']}):\n{fmt_task(task, ref.date())}\n"
+            f"Xong thì nhắn: xong {task['id']}. Hoãn 30 phút: hoãn {task['id']}")
+
+
+MAX_SNOOZE = 24 * 60
+
+
+def snooze(task: dict, minutes: int, ref: datetime) -> datetime:
+    """Thêm một lần nhắc lại sau `minutes` phút, kể cả khi việc đã quá hạn."""
+    minutes = min(max(int(minutes), 1), MAX_SNOOZE)
+    at = ref + timedelta(minutes=minutes)
+    task["reminders"] = [r for r in task["reminders"] if not (r.get("snooze") and not r["sent"])]
+    task["reminders"].append({"at": at.isoformat(), "label": "nhắc lại sau khi hoãn",
+                              "sent": False, "snooze": True})
+    return at
 
 
 def morning_text(state: dict, ref: datetime) -> str:
@@ -311,7 +325,7 @@ def overdue_alerts(state: dict, ref: datetime) -> list[dict]:
 def fmt_overdue(items: list[dict], ref: datetime) -> str:
     lines = ["⚠️ Đã quá hạn mà chưa xong:"]
     lines += ["• " + fmt_task(t, ref.date()) for t in items]
-    lines.append("Xong thì nhắn \"xong <số>\", muốn dời thì nhắn \"dời việc <số> sang ...\".")
+    lines.append("Xong thì nhắn \"xong <số>\", hoãn thì \"hoãn <số> 1 tiếng\", dời thì \"dời việc <số> sang ...\".")
     return "\n".join(lines)
 
 
@@ -368,8 +382,8 @@ def delete(state: dict, ids: list[int]) -> list[dict]:
     return [t for i in ids if (t := state["tasks"].pop(str(i), None))]
 
 
-def cleanup(state: dict, ref: datetime, keep_days: int = 30) -> None:
-    """Xoá việc đã xong quá 30 ngày cho dữ liệu gọn."""
+def cleanup(state: dict, ref: datetime, keep_days: int = 40) -> None:
+    """Xoá việc đã xong quá 40 ngày cho dữ liệu gọn (vẫn đủ cho thống kê tháng trước)."""
     cutoff = ref - timedelta(days=keep_days)
     for k in [k for k, t in state["tasks"].items()
               if t["done"] and not t.get("repeat")

@@ -6,8 +6,8 @@ from datetime import datetime
 
 from . import config, tasks, usage
 
-ACTIONS = ["add", "list", "done", "delete", "reschedule", "help", "cost",
-           "note", "notes", "delete_note", "week", "chat"]
+ACTIONS = ["add", "list", "done", "delete", "reschedule", "snooze", "help", "cost",
+           "note", "notes", "delete_note", "week", "month", "last_month", "chat"]
 RANGES = ["today", "tomorrow", "week", "overdue", "all"]
 
 NULLABLE_STR = {"anyOf": [{"type": "string"}, {"type": "null"}]}
@@ -49,9 +49,11 @@ SCHEMA = {
         "new_time": {**NULLABLE_STR, "description": "HH:MM"},
         "list_range": {"type": "string", "enum": RANGES},
         "note_text": {"type": "string"},
+        "snooze_minutes": {**NULLABLE_INT, "description": "số phút hoãn khi action = snooze"},
         "reply": {"type": "string"},
     },
-    "required": ["action", "tasks", "task_ids", "new_date", "new_time", "list_range", "note_text", "reply"],
+    "required": ["action", "tasks", "task_ids", "new_date", "new_time", "list_range", "note_text",
+                 "snooze_minutes", "reply"],
     "additionalProperties": False,
 }
 
@@ -64,12 +66,15 @@ Chọn action:
 - done: báo đã xong việc. Ghi số thứ tự vào task_ids, đối chiếu với danh sách việc đang mở.
 - delete: muốn xoá hoặc huỷ việc. Ghi task_ids.
 - reschedule: muốn dời hoặc đổi giờ một việc. Ghi task_ids, new_date và/hoặc new_time.
+- snooze: muốn hoãn nhắc, nhắc lại sau một lúc (ví dụ "nhắc lại sau 1 tiếng", "để 20 phút nữa nhắc"). \
+Ghi task_ids (rỗng nếu không nói số, khi đó hiểu là việc vừa được nhắc) và snooze_minutes (mặc định 30).
 - help: hỏi cách dùng bot.
 - cost: hỏi về chi phí, số token, tiền AI đã tốn.
 - note: muốn ghi chú nhanh một điều (không có hạn, không cần nhắc). Ghi nội dung vào note_text.
 - notes: muốn xem các ghi chú.
 - delete_note: muốn xoá ghi chú. Ghi số ghi chú vào task_ids.
 - week: muốn xem tổng kết, tóm tắt tuần.
+- month: muốn xem thống kê tháng này. last_month: thống kê tháng trước.
 - chat: các tin khác. Khi đó viết reply ngắn, thân thiện bằng tiếng Việt.
 
 Quy tắc ngày giờ:
@@ -88,7 +93,7 @@ weekdays là các thứ (0 = thứ Hai, 1 = thứ Ba, 2 = thứ Tư, 3 = thứ N
 "các ngày trong tuần" là [0, 1, 2, 3, 4]. Hằng tháng thì freq = "monthly" và monthday là ngày trong tháng. \
 Với việc lặp lại, date là lần đầu tiên.
 - title: ngắn gọn, giữ địa điểm và người liên quan, bỏ phần ngày giờ và phần lặp lại. Ví dụ "Họp giao ban ở P.302".
-Các trường không dùng: mảng rỗng, null, list_range = "all", note_text = "", reply = "".
+Các trường không dùng: mảng rỗng, null, list_range = "all", note_text = "", snooze_minutes = null, reply = "".
 """
 
 HELP = """Cách dùng bot nhắc việc:
@@ -98,8 +103,10 @@ HELP = """Cách dùng bot nhắc việc:
 • Xoá việc: "xoá 3"
 • Việc lặp lại: "điểm danh học sinh 20h mỗi tối trừ thứ 6", "đóng tiền điện ngày 5 hằng tháng"
 • Dời việc: "dời việc 3 sang 10h thứ 5"
+• Hoãn nhắc: "hoãn 3" (30 phút), "hoãn 3 2 tiếng", "hoãn 15p" (việc vừa nhắc)
 • Ghi chú nhanh: "ghi chú: mua mực in"; xem: "ghi chú"; xoá: "xoá ghi chú 2"
 • Tổng kết tuần: "tổng kết tuần" (bot cũng tự gửi lúc 20:00 Chủ nhật)
+• Thống kê tháng: "thống kê tháng", "thống kê tháng trước" (tự gửi 8:00 ngày 1 hằng tháng)
 • Xem token và tiền AI đã tốn: "chi phí"
 • Lịch công tác trường: bot tự đọc 6:00 và 17:00, thêm lịch có tên bạn, nhắc trước 3 giờ; xem ngay: "lịch công tác"
 • Nhắc thư Gmail mới (cần cài Apps Script): "tắt gmail" / "bật gmail"
@@ -126,12 +133,17 @@ QUICK_COST = {"chi phí", "chi phi", "chiphi", "token", "/cost", "cost", "tiền
 QUICK_GMAIL = {"tắt gmail": "gmail_off", "tat gmail": "gmail_off", "tắt mail": "gmail_off",
                "bật gmail": "gmail_on", "bat gmail": "gmail_on", "bật mail": "gmail_on"}
 QUICK_LICHCT = {"lịch công tác", "lich cong tac", "lct", "lịch trường", "lich truong"}
+QUICK_MONTH = {"thống kê tháng": "month", "thong ke thang": "month", "thống kê": "month",
+               "thong ke": "month", "thống kê tháng này": "month", "/month": "month",
+               "thống kê tháng trước": "last_month", "thong ke thang truoc": "last_month"}
+SNOOZE_RE = re.compile(r"^(?:hoãn|hoan|snooze|nhắc lại sau|nhac lai sau)(?:\s+(?:việc\s+)?#?(\d+))?"
+                       r"(?:\s+(\d+)\s*(phút|phut|ph|p|m|tiếng|tieng|giờ|gio|h|g))?$")
 QUICK_HELP = {"help", "/help", "/start", "hướng dẫn", "huong dan", "?", "giúp", "trợ giúp"}
 
 
 def empty(action: str, **kw) -> dict:
     d = {"action": action, "tasks": [], "task_ids": [], "new_date": None, "new_time": None,
-         "list_range": "all", "note_text": "", "reply": ""}
+         "list_range": "all", "note_text": "", "snooze_minutes": None, "reply": ""}
     d.update(kw)
     return d
 
@@ -146,6 +158,14 @@ def quick_parse(text: str) -> dict | None:
     m = NOTE_RE.match(text.strip())
     if m and not re.match(r"^(ghi chú|ghi chu)\s+\d", t):
         return empty("note", note_text=(m.group(1) or m.group(2)).strip())
+    if t in QUICK_MONTH:
+        return empty(QUICK_MONTH[t])
+    m = SNOOZE_RE.match(t)
+    if m:
+        minutes = 30
+        if m.group(2):
+            minutes = int(m.group(2)) * (60 if m.group(3)[0] in "tgh" else 1)
+        return empty("snooze", task_ids=[int(m.group(1))] if m.group(1) else [], snooze_minutes=minutes)
     if t in QUICK_LICHCT:
         return empty("lichct")
     if t in QUICK_GMAIL:

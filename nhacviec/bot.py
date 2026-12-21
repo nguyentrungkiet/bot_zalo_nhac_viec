@@ -3,7 +3,7 @@
 import logging
 from datetime import date, datetime, time
 
-from . import config, gmail, lichct, notes, parser, store, tasks, usage, zalo
+from . import config, gmail, lichct, notes, parser, stats, store, tasks, usage, zalo
 
 log = logging.getLogger("nhacviec")
 
@@ -50,6 +50,9 @@ def apply(parsed: dict, state: dict, ref: datetime, client=None) -> str:
         return tasks.fmt_list(state, parsed.get("list_range") or "all", ref)
 
     ids = parsed.get("task_ids") or []
+    if action == "snooze":
+        return _snooze(state, ids, parsed.get("snooze_minutes") or 30, ref)
+
     if action in ("done", "delete", "reschedule") and not ids:
         return "Bạn nói rõ số thứ tự của việc giúp mình nhé (xem bằng lệnh \"ds\")."
 
@@ -106,6 +109,12 @@ def apply(parsed: dict, state: dict, ref: datetime, client=None) -> str:
     if action == "week":
         return tasks.week_text(state, ref, usage.week_line(state, ref))
 
+    if action == "month":
+        return stats.month_text(state, ref, ref.year, ref.month)
+
+    if action == "last_month":
+        return stats.month_text(state, ref, *stats.previous_month(ref))
+
     if action == "lichct":
         try:
             news = lichct.sync(state, ref, client)
@@ -118,6 +127,25 @@ def apply(parsed: dict, state: dict, ref: datetime, client=None) -> str:
         return gmail.set_muted(state, action == "gmail_off")
 
     return parsed.get("reply") or parser.HELP
+
+
+def _snooze(state: dict, ids: list[int], minutes: int, ref: datetime) -> str:
+    ids = ids or ([state["last_reminded"]] if state.get("last_reminded") else [])
+    if not ids:
+        return "Bạn muốn hoãn việc số mấy? Ví dụ: \"hoãn 3 1 tiếng\"."
+    lines = []
+    for i in ids:
+        t = state["tasks"].get(str(i))
+        if not t:
+            lines.append(f"Không tìm thấy việc #{i}.")
+        elif t["done"]:
+            lines.append(f"Việc #{i} đã xong rồi.")
+        else:
+            at = tasks.snooze(t, minutes, ref)
+            when = at.strftime("%H:%M") if at.date() == ref.date() else at.strftime("%H:%M %d/%m")
+            note = " (sau 5:00 vì đang giờ yên tĩnh)" if tasks.is_quiet(at) else ""
+            lines.append(f"😴 Đã hoãn #{i} {t['title']}. Nhắc lại lúc {when}{note}.")
+    return "\n".join(lines)
 
 
 def handle_update(update: dict, client=None) -> None:
@@ -165,11 +193,13 @@ def run_tick(ref: datetime | None = None) -> int:
     for task, rem in tasks.due_reminders(state, ref):
         zalo.send_message(config.OWNER_CHAT_ID, tasks.fmt_reminder(task, rem, ref))
         rem["sent"] = True
+        state["last_reminded"] = task["id"]
         sent += 1
     tasks.expire_auto(state, ref)
     late = tasks.overdue_alerts(state, ref)
     if late:
         zalo.send_message(config.OWNER_CHAT_ID, tasks.fmt_overdue(late, ref))
+        state["last_reminded"] = late[-1]["id"]
         sent += 1
     tasks.roll_recurring(state, ref)
     tasks.cleanup(state, ref)
@@ -190,6 +220,8 @@ def run_once(kind: str, execution_id: str, ref: datetime | None = None) -> bool:
     tasks.expire_auto(state, ref)
     if kind == "week":
         text = tasks.week_text(state, ref, usage.week_line(state, ref))
+    elif kind == "month":
+        text = stats.month_text(state, ref, *stats.previous_month(ref))
     elif kind == "morning":
         text = tasks.morning_text(state, ref)
         cost = usage.yesterday_line(state, ref)
