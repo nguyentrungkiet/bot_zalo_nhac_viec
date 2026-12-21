@@ -1,4 +1,4 @@
-"""Hiểu tin nhắn tiếng Việt: lệnh ngắn xử lý ngay, câu tự nhiên nhờ Claude tách thành JSON."""
+"""Hiểu tin nhắn tiếng Việt: lệnh ngắn xử lý ngay, câu tự nhiên nhờ AI (OpenAI hoặc Claude) tách thành JSON."""
 
 import json
 import re
@@ -126,7 +126,47 @@ def _context(state: dict, ref: datetime) -> str:
 FALLBACK_MODELS = {"claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5", "claude-fable-5-2", "claude-fable-5-1"}
 
 
-def ai_parse(text: str, state: dict, ref: datetime, client=None) -> dict:
+REFUSED = "Xin lỗi, mình không xử lý được tin này. Bạn thử viết lại nhé."
+
+
+def _user_message(text: str, state: dict, ref: datetime) -> str:
+    return f"{_context(state, ref)}\n\nTin nhắn của người dùng:\n{text}"
+
+
+def _openai_schema(node):
+    """OpenAI strict mode: viết kiểu có thể null bằng mảng type thay cho anyOf."""
+    if isinstance(node, dict):
+        if node.get("anyOf") == NULLABLE_STR["anyOf"]:
+            rest = {k: v for k, v in node.items() if k != "anyOf"}
+            return {"type": ["string", "null"], **rest}
+        return {k: _openai_schema(v) for k, v in node.items()}
+    if isinstance(node, list):
+        return [_openai_schema(v) for v in node]
+    return node
+
+
+OPENAI_SCHEMA = _openai_schema(SCHEMA)
+
+
+def openai_parse(text: str, state: dict, ref: datetime, client=None) -> dict:
+    from openai import OpenAI
+
+    client = client or OpenAI()
+    resp = client.responses.create(
+        model=config.OPENAI_MODEL,
+        instructions=SYSTEM,
+        input=_user_message(text, state, ref),
+        reasoning={"effort": "low"},
+        max_output_tokens=4000,
+        text={"format": {"type": "json_schema", "name": "lenh_nhac_viec",
+                         "schema": OPENAI_SCHEMA, "strict": True}},
+    )
+    if resp.status != "completed" or not resp.output_text:
+        return empty("chat", reply=REFUSED)
+    return json.loads(resp.output_text)
+
+
+def anthropic_parse(text: str, state: dict, ref: datetime, client=None) -> dict:
     import anthropic
 
     client = client or anthropic.Anthropic()
@@ -137,14 +177,20 @@ def ai_parse(text: str, state: dict, ref: datetime, client=None) -> dict:
         model=config.ANTHROPIC_MODEL,
         max_tokens=4000,
         system=SYSTEM,
-        messages=[{"role": "user", "content": f"{_context(state, ref)}\n\nTin nhắn của người dùng:\n{text}"}],
+        messages=[{"role": "user", "content": _user_message(text, state, ref)}],
         output_config={"effort": "low", "format": {"type": "json_schema", "schema": SCHEMA}},
         **kwargs,
     )
     if resp.stop_reason == "refusal":
-        return empty("chat", reply="Xin lỗi, mình không xử lý được tin này. Bạn thử viết lại nhé.")
+        return empty("chat", reply=REFUSED)
     raw = next(b.text for b in resp.content if b.type == "text")
     return json.loads(raw)
+
+
+def ai_parse(text: str, state: dict, ref: datetime, client=None) -> dict:
+    if config.AI_PROVIDER == "anthropic":
+        return anthropic_parse(text, state, ref, client)
+    return openai_parse(text, state, ref, client)
 
 
 def parse(text: str, state: dict, ref: datetime, client=None) -> dict:

@@ -5,7 +5,7 @@ bot ghi nhớ và nhắc trước hạn. Chạy miễn phí trên Vercel (gói H
 
 ## Tính năng
 
-- Thêm việc bằng câu tiếng Việt tự nhiên, nhiều việc trong một tin. Claude tách tên việc, ngày, giờ, mức nhắc.
+- Thêm việc bằng câu tiếng Việt tự nhiên, nhiều việc trong một tin. AI (mặc định OpenAI `gpt-6-luna`) tách tên việc, ngày, giờ, mức nhắc.
 - Nhắc trước 1 ngày và 1 giờ (đổi được từng việc: "nhắc trước 30 phút").
 - Tóm tắt lúc 5:00 sáng: việc hôm nay và việc quá hạn.
 - Mỗi 2 giờ từ 7:00 đến 21:00: nhắc các việc hôm nay chưa xong (không có việc thì im lặng).
@@ -19,7 +19,7 @@ bot ghi nhớ và nhắc trước hạn. Chạy miễn phí trên Vercel (gói H
 | Phần | Cách làm |
 | --- | --- |
 | Nhận tin | Zalo Bot gọi webhook `POST /api/zalo`, có kiểm tra header `X-Bot-Api-Secret-Token` |
-| Hiểu câu | Claude (mặc định `claude-opus-5-5`, effort thấp) trả JSON theo schema |
+| Hiểu câu | OpenAI Responses API, mô hình `gpt-6-luna`, reasoning effort thấp, trả JSON theo schema (strict). Có thể đổi sang Claude bằng `AI_PROVIDER=anthropic` |
 | Lưu dữ liệu | Upstash Redis, một khoá JSON |
 | Hẹn giờ | Vercel Schedules trong `vercel.json`: `tick` mỗi 15 phút, `morning` 5:00, `nag` mỗi 2 giờ 7:00 đến 21:00 |
 
@@ -36,9 +36,10 @@ Gói Hobby của Vercel cho lịch chạy lệch tối đa 15 phút, nên tin nh
    | `ZALO_WEBHOOK_SECRET` | chuỗi ngẫu nhiên 8 đến 256 ký tự (chữ, số) |
    | `OWNER_CHAT_ID` | mã chat Zalo của bạn |
    | `CRON_SECRET` | chuỗi ngẫu nhiên tối thiểu 16 ký tự |
-   | `ANTHROPIC_API_KEY` | khoá API Anthropic (https://console.anthropic.com) |
+   | `OPENAI_API_KEY` | khoá API OpenAI (https://platform.openai.com/api-keys) |
 
-   Không bắt buộc: `ANTHROPIC_MODEL` (đặt `claude-haiku-5-5` để rẻ hơn nhiều), `DEFAULT_REMIND_MINUTES` (mặc định `1440,60`), `QUIET_START`, `QUIET_END`.
+   Không bắt buộc: `OPENAI_MODEL` (mặc định `gpt-6-luna`), `DEFAULT_REMIND_MINUTES` (mặc định `1440,60`), `QUIET_START`, `QUIET_END`.
+   Muốn dùng Claude thay OpenAI: đặt `AI_PROVIDER=anthropic`, `ANTHROPIC_API_KEY`, và tuỳ chọn `ANTHROPIC_MODEL` (mặc định `claude-opus-5-5`, hoặc `claude-haiku-5-5` cho rẻ).
 3. **Upstash Redis:** trong dự án Vercel, mở tab Storage, chọn Upstash for Redis (gói Free), kết nối vào dự án. Vercel tự thêm `KV_REST_API_URL` và `KV_REST_API_TOKEN`. Sau đó Redeploy.
 4. **Webhook:** chạy một lần (thay địa chỉ bằng tên miền Vercel của bạn):
 
@@ -58,4 +59,4 @@ pip install -r requirements.txt pytest
 python -m pytest -q
 ```
 
-Kiểm thử dùng Redis giả trong bộ nhớ và giả lập Zalo, Claude, nên không cần mạng hay khoá API.
+Kiểm thử dùng Redis giả trong bộ nhớ và giả lập Zalo, OpenAI, Claude, nên không cần mạng hay khoá API.

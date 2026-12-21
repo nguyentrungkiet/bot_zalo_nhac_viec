@@ -13,6 +13,9 @@ ZALO_WEBHOOK_SECRET = _env("ZALO_WEBHOOK_SECRET")
 OWNER_CHAT_ID = _env("OWNER_CHAT_ID")
 CRON_SECRET = _env("CRON_SECRET")
 
+# Nhà cung cấp AI để hiểu câu: "openai" (mặc định) hoặc "anthropic".
+AI_PROVIDER = _env("AI_PROVIDER", "openai").lower()
+OPENAI_MODEL = _env("OPENAI_MODEL", "gpt-6-luna")
 ANTHROPIC_MODEL = _env("ANTHROPIC_MODEL", "claude-opus-5-5")
 
 TZ = ZoneInfo(_env("TIMEZONE", "Asia/Ho_Chi_Minh"))
