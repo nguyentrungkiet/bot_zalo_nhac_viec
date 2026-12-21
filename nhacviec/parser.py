@@ -4,9 +4,9 @@ import json
 import re
 from datetime import datetime
 
-from . import config, tasks
+from . import config, tasks, usage
 
-ACTIONS = ["add", "list", "done", "delete", "reschedule", "help", "chat"]
+ACTIONS = ["add", "list", "done", "delete", "reschedule", "help", "cost", "chat"]
 RANGES = ["today", "tomorrow", "week", "overdue", "all"]
 
 NULLABLE_STR = {"anyOf": [{"type": "string"}, {"type": "null"}]}
@@ -49,6 +49,7 @@ Chọn action:
 - delete: muốn xoá hoặc huỷ việc. Ghi task_ids.
 - reschedule: muốn dời hoặc đổi giờ một việc. Ghi task_ids, new_date và/hoặc new_time.
 - help: hỏi cách dùng bot.
+- cost: hỏi về chi phí, số token, tiền AI đã tốn.
 - chat: các tin khác. Khi đó viết reply ngắn, thân thiện bằng tiếng Việt.
 
 Quy tắc ngày giờ:
@@ -70,6 +71,7 @@ HELP = """Cách dùng bot nhắc việc:
 • Xong việc: "xong 3" hoặc "xong 3, 5"
 • Xoá việc: "xoá 3"
 • Dời việc: "dời việc 3 sang 10h thứ 5"
+• Xem token và tiền AI đã tốn: "chi phí"
 Bot nhắc trước 1 ngày và 1 giờ, gửi tóm tắt lúc 5:00 sáng và nhắc việc chưa xong mỗi 2 giờ từ 7:00 đến 21:00."""
 
 _IDS = r"([#\d][\d\s,#và]*)"
@@ -84,6 +86,7 @@ QUICK_LIST = {
     "tuần này": "week", "tuan nay": "week", "tuần": "week",
     "quá hạn": "overdue", "qua han": "overdue", "trễ hạn": "overdue",
 }
+QUICK_COST = {"chi phí", "chi phi", "chiphi", "token", "/cost", "cost", "tiền ai", "phí"}
 QUICK_HELP = {"help", "/help", "/start", "hướng dẫn", "huong dan", "?", "giúp", "trợ giúp"}
 
 
@@ -99,6 +102,8 @@ def quick_parse(text: str) -> dict | None:
     t = " ".join(text.lower().strip().rstrip(".!").split())
     if t in QUICK_HELP:
         return empty("help")
+    if t in QUICK_COST:
+        return empty("cost")
     if t in QUICK_LIST:
         return empty("list", list_range=QUICK_LIST[t])
     for pattern, action in QUICK:
@@ -161,6 +166,9 @@ def openai_parse(text: str, state: dict, ref: datetime, client=None) -> dict:
         text={"format": {"type": "json_schema", "name": "lenh_nhac_viec",
                          "schema": OPENAI_SCHEMA, "strict": True}},
     )
+    u = getattr(resp, "usage", None)
+    if u is not None:
+        usage.record(state, ref, getattr(u, "input_tokens", 0), getattr(u, "output_tokens", 0))
     if resp.status != "completed" or not resp.output_text:
         return empty("chat", reply=REFUSED)
     return json.loads(resp.output_text)
@@ -181,6 +189,9 @@ def anthropic_parse(text: str, state: dict, ref: datetime, client=None) -> dict:
         output_config={"effort": "low", "format": {"type": "json_schema", "schema": SCHEMA}},
         **kwargs,
     )
+    u = getattr(resp, "usage", None)
+    if u is not None:
+        usage.record(state, ref, getattr(u, "input_tokens", 0), getattr(u, "output_tokens", 0))
     if resp.stop_reason == "refusal":
         return empty("chat", reply=REFUSED)
     raw = next(b.text for b in resp.content if b.type == "text")

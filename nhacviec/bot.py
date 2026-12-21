@@ -3,7 +3,7 @@
 import logging
 from datetime import date, datetime, time
 
-from . import config, parser, store, tasks, zalo
+from . import config, parser, store, tasks, usage, zalo
 
 log = logging.getLogger("nhacviec")
 
@@ -82,6 +82,9 @@ def apply(parsed: dict, state: dict, ref: datetime) -> str:
     if action == "help":
         return parser.HELP
 
+    if action == "cost":
+        return usage.report(state, ref)
+
     return parsed.get("reply") or parser.HELP
 
 
@@ -139,7 +142,13 @@ def run_once(kind: str, execution_id: str, ref: datetime | None = None) -> bool:
     state = store.load()
     if store.already_seen(state, f"{kind}:{execution_id}"):
         return False
-    text = tasks.morning_text(state, ref) if kind == "morning" else tasks.nag_text(state, ref)
+    if kind == "morning":
+        text = tasks.morning_text(state, ref)
+        cost = usage.yesterday_line(state, ref)
+        if cost:
+            text += "\n" + cost
+    else:
+        text = tasks.nag_text(state, ref)
     store.save(state)
     if text:
         zalo.send_message(config.OWNER_CHAT_ID, text)

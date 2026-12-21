@@ -32,3 +32,10 @@ QUIET_END = int(_env("QUIET_END", "5"))
 # Upstash Redis: Vercel Marketplace đặt KV_REST_API_*, Upstash đặt UPSTASH_REDIS_REST_*.
 REDIS_URL = _env("KV_REST_API_URL") or _env("UPSTASH_REDIS_REST_URL")
 REDIS_TOKEN = _env("KV_REST_API_TOKEN") or _env("UPSTASH_REDIS_REST_TOKEN")
+
+# Giá AI để ước tính chi phí, USD cho mỗi 1 triệu token. Mặc định là giá gpt-6-luna
+# (https://developers.openai.com/api/docs/pricing). Đổi mô hình thì sửa hai biến này.
+PRICE_INPUT_PER_M = float(_env("PRICE_INPUT_PER_M", "0.10"))
+PRICE_OUTPUT_PER_M = float(_env("PRICE_OUTPUT_PER_M", "0.50"))
+# Tỷ giá quy đổi sang VND (Vietcombank bán ra 17/12/2026 khoảng 26.260).
+USD_VND = float(_env("USD_VND", "26300"))

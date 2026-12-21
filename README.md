@@ -11,6 +11,7 @@ bot ghi nhớ và nhắc trước hạn. Chạy miễn phí trên Vercel (gói H
 - Mỗi 2 giờ từ 7:00 đến 21:00: nhắc các việc hôm nay chưa xong (không có việc thì im lặng).
 - Lệnh ngắn không cần AI: `ds`, `hôm nay`, `mai`, `tuần này`, `quá hạn`, `xong 3`, `xoá 3`, `help`.
 - Dời việc: "dời việc 3 sang 10h thứ 5".
+- Thống kê chi phí AI: nhắn `chi phí` để xem số lần gọi, token vào/ra, tiền (USD và VND) của hôm nay, tháng này, tổng, và dự kiến cả tháng. Tóm tắt sáng có thêm dòng chi phí hôm qua.
 - Giờ yên tĩnh 21:00 đến 5:00: không gửi nhắc lẻ.
 - Chỉ trả lời đúng tài khoản Zalo của bạn (`OWNER_CHAT_ID`).
 
@@ -39,6 +40,7 @@ Gói Hobby của Vercel cho lịch chạy lệch tối đa 15 phút, nên tin nh
    | `OPENAI_API_KEY` | khoá API OpenAI (https://platform.openai.com/api-keys) |
 
    Không bắt buộc: `OPENAI_MODEL` (mặc định `gpt-6-luna`), `DEFAULT_REMIND_MINUTES` (mặc định `1440,60`), `QUIET_START`, `QUIET_END`.
+   Giá dùng để ước tính chi phí: `PRICE_INPUT_PER_M` (mặc định `0.10`), `PRICE_OUTPUT_PER_M` (mặc định `0.50`), tính bằng USD cho 1 triệu token, đúng giá `gpt-6-luna`; `USD_VND` (mặc định `26300`). Đổi mô hình thì sửa giá theo https://developers.openai.com/api/docs/pricing.
    Muốn dùng Claude thay OpenAI: đặt `AI_PROVIDER=anthropic`, `ANTHROPIC_API_KEY`, và tuỳ chọn `ANTHROPIC_MODEL` (mặc định `claude-opus-5-5`, hoặc `claude-haiku-5-5` cho rẻ).
 3. **Upstash Redis:** trong dự án Vercel, mở tab Storage, chọn Upstash for Redis (gói Free), kết nối vào dự án. Vercel tự thêm `KV_REST_API_URL` và `KV_REST_API_TOKEN`. Sau đó Redeploy.
 4. **Webhook:** chạy một lần (thay địa chỉ bằng tên miền Vercel của bạn):
