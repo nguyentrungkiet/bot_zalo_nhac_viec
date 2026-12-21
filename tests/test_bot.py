@@ -5,7 +5,7 @@ from types import SimpleNamespace
 from fastapi.testclient import TestClient
 
 import app as app_module
-from nhacviec import bot, config, parser, store, tasks
+from nhacviec import bot, config, parser, store, tasks, usage
 
 TZ = config.TZ
 REF = datetime(2026, 12, 21, 19, 30, tzinfo=TZ)  # Chủ nhật 21/12/2026, 19:30
@@ -36,7 +36,8 @@ class FakeOpenAI:
     def _create(self, **kw):
         self.calls.append(kw)
         text = json.dumps(self.payload) if self.payload is not None else ""
-        return SimpleNamespace(status=self.status, output_text=text)
+        return SimpleNamespace(status=self.status, output_text=text,
+                               usage=SimpleNamespace(input_tokens=1500, output_tokens=300))
 
 
 def add_payload(*items):
@@ -176,3 +177,46 @@ def test_openai_is_default_provider_and_uses_strict_schema(fresh):
 def test_openai_refusal_or_incomplete_gives_friendly_reply(fresh):
     bot.handle_update(_update("???abc", "r1"), client=FakeOpenAI(None, status="incomplete"))
     assert "không xử lý được" in fresh[-1][1]
+
+
+def test_usage_recorded_and_cost_report(fresh):
+    ai = FakeOpenAI(add_payload(("Họp", "2026-12-22", "09:00", [])))
+    bot.handle_update(_update("họp 9h sáng mai", "u1"), client=ai)
+    bot.handle_update(_update("họp tiếp 9h sáng mai", "u2"), client=ai)
+    state = store.load()
+    today = tasks.now().date()
+    day = usage.day_stats(state, today)
+    assert day == {"in": 3000, "out": 600, "calls": 2}
+    # 3000 x $0.10/1M + 600 x $0.50/1M = $0.0006
+    assert abs(usage.cost_usd(day) - 0.0006) < 1e-12
+    bot.handle_update(_update("chi phí", "u3"))
+    text = fresh[-1][1]
+    assert "Chi phí AI (gpt-6-luna)" in text
+    assert "2 lần gọi, 3.000 token vào, 600 token ra, $0.0006 (~16 đ)" in text
+    assert "Dự kiến cả tháng" in text
+    # Lệnh ngắn không gọi AI nên không tăng số lần gọi.
+    assert usage.day_stats(store.load(), today)["calls"] == 2
+
+
+def test_projection_and_morning_cost_line(fresh):
+    state = store.empty_state()
+    ref = datetime(2026, 12, 10, 12, 0, tzinfo=TZ)
+    for d in range(1, 11):
+        usage.record(state, datetime(2026, 12, d, 9, 0, tzinfo=TZ), 10_000, 2_000)
+    # Mỗi ngày $0.002, 10 ngày $0.02, dự kiến 31 ngày $0.062.
+    assert "Dự kiến cả tháng 12: $0.0620" in usage.report(state, ref)
+    store.save(state)
+    assert bot.run_once("morning", "m-cost", datetime(2026, 12, 11, 5, 0, tzinfo=TZ))
+    assert "Chi phí AI hôm qua: 12.000 token, $0.0020 (~53 đ)" in fresh[-1][1]
+
+
+def test_old_days_trimmed_but_total_kept():
+    state = store.empty_state()
+    usage.record(state, datetime(2025, 1, 1, tzinfo=TZ), 100, 10)
+    usage.record(state, datetime(2026, 12, 21, tzinfo=TZ), 100, 10)
+    assert "2025-01-01" not in state["usage"]["days"]
+    assert state["usage"]["total"]["calls"] == 2
+
+
+def test_quick_cost_command():
+    assert parser.quick_parse("Chi phí")["action"] == "cost"
