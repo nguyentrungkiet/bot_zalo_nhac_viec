@@ -1,0 +1,56 @@
+"""Điểm vào FastAPI cho Vercel."""
+
+import hmac
+import logging
+
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
+
+from nhacviec import bot, config
+
+logging.basicConfig(level=logging.INFO)
+app = FastAPI(title="Bot nhắc việc Zalo")
+
+
+def _same(a: str, b: str) -> bool:
+    return bool(a) and hmac.compare_digest(a.encode(), b.encode())
+
+
+def _cron_ok(request: Request) -> bool:
+    return _same(config.CRON_SECRET, request.headers.get("authorization", "").removeprefix("Bearer "))
+
+
+@app.get("/")
+def health():
+    return {"ok": True, "bot": "nhac-viec-zalo"}
+
+
+@app.post("/api/zalo")
+async def zalo_webhook(request: Request):
+    if not _same(config.ZALO_WEBHOOK_SECRET, request.headers.get("x-bot-api-secret-token", "")):
+        return JSONResponse({"error": "unauthorized"}, status_code=401)
+    body = await request.json()
+    update = body.get("result", body) if isinstance(body, dict) else {}
+    bot.handle_update(update)
+    return {"ok": True}
+
+
+@app.api_route("/api/tick", methods=["GET", "POST"])
+def tick(request: Request):
+    if not _cron_ok(request):
+        return JSONResponse({"error": "unauthorized"}, status_code=401)
+    return {"sent": bot.run_tick()}
+
+
+@app.api_route("/api/morning", methods=["GET", "POST"])
+def morning(request: Request):
+    if not _cron_ok(request):
+        return JSONResponse({"error": "unauthorized"}, status_code=401)
+    return {"sent": bot.run_once("morning", request.headers.get("ce-id", ""))}
+
+
+@app.api_route("/api/nag", methods=["GET", "POST"])
+def nag(request: Request):
+    if not _cron_ok(request):
+        return JSONResponse({"error": "unauthorized"}, status_code=401)
+    return {"sent": bot.run_once("nag", request.headers.get("ce-id", ""))}
