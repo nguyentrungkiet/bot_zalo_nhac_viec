@@ -290,6 +290,14 @@ def mark_done(state: dict, ids: list[int], ref: datetime) -> list[dict]:
     return done
 
 
+def expire_auto(state: dict, ref: datetime) -> None:
+    """Lịch tự thêm từ lịch công tác: qua giờ thì coi như xong, không báo quá hạn."""
+    for t in open_tasks(state):
+        if t.get("source") == "lichct" and due_of(t) < ref:
+            t["done"] = True
+            t["done_at"] = ref.isoformat()
+
+
 def overdue_alerts(state: dict, ref: datetime) -> list[dict]:
     """Việc vừa quá hạn mà chưa báo: trả về danh sách và đánh dấu đã báo."""
     out = []

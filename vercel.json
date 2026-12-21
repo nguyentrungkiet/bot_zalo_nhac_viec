@@ -2,7 +2,7 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "functions": {
     "app.py": {
-      "maxDuration": 60,
+      "maxDuration": 120,
       "excludeFiles": "{tests/**,scripts/**}"
     }
   },
@@ -26,6 +26,11 @@
       "schedule": "0 20 * * 0",
       "timezone": "Asia/Ho_Chi_Minh",
       "path": "/api/week"
+    },
+    "lichct": {
+      "schedule": "0 6,17 * * *",
+      "timezone": "Asia/Ho_Chi_Minh",
+      "path": "/api/lichct"
     }
   }
 }

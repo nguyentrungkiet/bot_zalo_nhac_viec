@@ -4,3 +4,4 @@ openai>=3.70
 anthropic>=2.20
 upstash-redis>=1.1
 tzdata>=2024.1
+pypdf>=5.0
