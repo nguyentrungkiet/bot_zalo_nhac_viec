@@ -131,7 +131,8 @@ def apply(parsed: dict, state: dict, ref: datetime, client=None) -> str:
 
 
 RUN_LABELS = {"tick": "Nhắc 15 phút/lần", "morning": "Tóm tắt 5:00", "nag": "Nhắc 2 giờ/lần",
-              "week": "Tổng kết tuần", "month": "Thống kê tháng", "lichct": "Đọc lịch công tác"}
+              "week": "Tổng kết tuần", "month": "Thống kê tháng", "lichct": "Đọc lịch công tác",
+              "gmail": "Nhận thư từ Apps Script Gmail", "calendar": "Apps Script Calendar đọc việc"}
 
 
 def _mark(state: dict, kind: str, ref: datetime) -> None:
@@ -289,6 +290,7 @@ def handle_gmail(payload, ref: datetime | None = None) -> dict:
     if tasks.is_quiet(ref):
         return {"accepted": [], "sent": False, "deferred": True}
     state = store.load()
+    _mark(state, "gmail", ref)
     accepted, text = gmail.process(state, emails, ref)
     store.save(state)
     if text:
