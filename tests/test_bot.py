@@ -502,3 +502,95 @@ def test_lichct_command_and_endpoint(fresh, monkeypatch):
     assert c.get("/api/lichct").status_code == 401
     r = c.get("/api/lichct", headers={"authorization": "Bearer cron-secret-for-tests", "ce-id": "e1"})
     assert r.json() == {"sent": True}
+
+
+# ---------- Hoãn nhắc ----------
+
+def test_snooze_last_reminded_even_after_due(fresh):
+    state = store.empty_state()
+    t = tasks.add_task(state, "Gọi anh Nam", date(2026, 12, 22), time(10, 0), [0], REF)
+    store.save(state)
+    at_due = datetime(2026, 12, 22, 10, 0, tzinfo=TZ)
+    assert bot.run_tick(at_due) == 1
+    assert "hoãn 1" in fresh[-1][1]
+
+    # Không ghi số: hoãn việc vừa nhắc
+    state = store.load()
+    assert "Nhắc lại lúc 10:20" in bot.apply(parser.quick_parse("hoãn 20p"), state, at_due)
+    store.save(state)
+    # Đã quá hạn nhưng lần nhắc hoãn vẫn được gửi
+    n = len(fresh)
+    bot.run_tick(datetime(2026, 12, 22, 10, 15, tzinfo=TZ))
+    assert any("nhắc lại sau khi hoãn" in text for _, text in fresh[n:])
+
+    # Hoãn lại lần nữa thì thay lần hoãn cũ, không cộng dồn
+    state = store.load()
+    ref = datetime(2026, 12, 22, 10, 30, tzinfo=TZ)
+    bot.apply(parser.quick_parse(f"hoãn {t['id']} 2 tiếng"), state, ref)
+    bot.apply(parser.quick_parse(f"hoãn {t['id']} 1 tiếng"), state, ref)
+    pending = [r for r in state["tasks"][str(t["id"])]["reminders"] if r.get("snooze") and not r["sent"]]
+    assert [r["at"] for r in pending] == ["2026-12-22T11:30:00+07:00"]
+
+
+def test_snooze_messages():
+    state = store.empty_state()
+    assert "hoãn việc số mấy" in bot.apply(parser.quick_parse("hoãn"), state, REF)
+    t = tasks.add_task(state, "Nộp báo cáo", date(2026, 12, 22), time(9, 0), None, REF)
+    msg = bot.apply(parser.quick_parse(f"hoãn {t['id']} 3h"), state, REF)  # 19:30 + 3h = 22:30
+    assert "22:30" in msg and "giờ yên tĩnh" in msg
+    tasks.mark_done(state, [t["id"]], REF)
+    assert "đã xong rồi" in bot.apply(parser.quick_parse(f"hoãn {t['id']}"), state, REF)
+    assert "Không tìm thấy" in bot.apply(parser.quick_parse("hoãn 99"), state, REF)
+
+
+def test_snooze_via_ai():
+    payload = parser.empty("snooze", snooze_minutes=60)
+    fake = FakeOpenAI(payload)
+    state = store.empty_state()
+    t = tasks.add_task(state, "Gọi điện", date(2026, 12, 22), time(9, 0), None, REF)
+    state["last_reminded"] = t["id"]
+    out = parser.parse("một tiếng nữa nhắc lại nhé", state, REF, fake)
+    assert "Nhắc lại lúc 20:30" in bot.apply(out, state, REF)
+    assert "snooze_minutes" in fake.calls[0]["text"]["format"]["schema"]["required"]
+
+
+# ---------- Thống kê tháng ----------
+
+def test_month_stats():
+    from nhacviec import stats
+    state = store.empty_state()
+    start = datetime(2026, 12, 1, 8, 0, tzinfo=TZ)
+    on_time = tasks.add_task(state, "Nộp kế hoạch", date(2026, 12, 5), time(17, 0), None, start)
+    late = tasks.add_task(state, "Chấm bài", date(2026, 12, 6), time(17, 0), None, start)
+    tasks.add_task(state, "Gửi điểm", date(2026, 12, 8), None, None, start)  # chưa xong
+    tasks.add_task(state, "Việc tháng sau", date(2027, 1, 5), None, None, start)
+    tasks.mark_done(state, [on_time["id"]], datetime(2026, 12, 5, 9, 0, tzinfo=TZ))
+    tasks.mark_done(state, [late["id"]], datetime(2026, 12, 7, 9, 0, tzinfo=TZ))
+    rep = tasks.add_task(state, "Điểm danh", date(2026, 12, 1), time(20, 0), None, start,
+                         {"freq": "weekdays", "weekdays": [0, 1, 2, 3, 5, 6]})
+    # Làm 3 lần trong tuần đầu (1/12 là thứ Ba)
+    for d in (1, 2, 3):
+        tasks.mark_done(state, [rep["id"]], datetime(2026, 12, d, 20, 30, tzinfo=TZ))
+    state["usage"] = {"days": {"2026-12-03": {"in": 1500, "out": 300, "calls": 1}}, "total": {}}
+
+    ref = datetime(2026, 12, 9, 21, 0, tzinfo=TZ)
+    text = stats.month_text(state, ref, 2026, 12)
+    assert "Thống kê tháng 12/2026 (đến 09/12)" in text
+    assert "Hoàn thành 5 lần" in text
+    assert "3 việc đến hạn trong tháng: đúng hạn 1, xong trễ 1, chưa xong 1. Tỷ lệ đúng hạn 33%" in text
+    assert "Gửi điểm" in text and "Việc tháng sau" not in text
+    # 1/12 đến 9/12 trừ thứ Sáu 4/12 = 8 lần phải làm
+    assert "• Điểm danh: 3/8 lần (38%)" in text
+    assert "Chi phí AI: 1 lần gọi" in text
+    assert parser.quick_parse("thống kê tháng")["action"] == "month"
+
+
+def test_month_report_sent_on_first_day(fresh):
+    state = store.empty_state()
+    tasks.add_task(state, "Họp", date(2026, 12, 10), time(9, 0), None, datetime(2026, 12, 1, tzinfo=TZ))
+    store.save(state)
+    c = TestClient(app_module.app)
+    r = c.get("/api/month", headers={"authorization": "Bearer cron-secret-for-tests", "ce-id": "m-1"})
+    assert r.status_code == 200
+    assert bot.run_once("month", "m-2", datetime(2027, 1, 1, 8, 0, tzinfo=TZ))
+    assert "Thống kê tháng 12/2026:" in fresh[-1][1]

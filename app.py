@@ -79,3 +79,10 @@ def lich_cong_tac(request: Request):
     if not _cron_ok(request):
         return JSONResponse({"error": "unauthorized"}, status_code=401)
     return {"sent": bot.run_lichct(request.headers.get("ce-id", ""))}
+
+
+@app.api_route("/api/month", methods=["GET", "POST"])
+def month(request: Request):
+    if not _cron_ok(request):
+        return JSONResponse({"error": "unauthorized"}, status_code=401)
+    return {"sent": bot.run_once("month", request.headers.get("ce-id", ""))}
