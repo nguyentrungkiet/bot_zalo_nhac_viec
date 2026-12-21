@@ -594,3 +594,49 @@ def test_month_report_sent_on_first_day(fresh):
     assert r.status_code == 200
     assert bot.run_once("month", "m-2", datetime(2027, 1, 1, 8, 0, tzinfo=TZ))
     assert "Thống kê tháng 12/2026:" in fresh[-1][1]
+
+
+# ---------- Google Calendar ----------
+
+def test_calendar_feed_and_report(fresh, monkeypatch):
+    monkeypatch.setattr(config, "CALENDAR_SECRET", "cal-secret")
+    monkeypatch.setattr(tasks, "now", lambda: REF)
+    state = store.empty_state()
+    a = tasks.add_task(state, "Họp phòng", date(2026, 12, 22), time(9, 0), None, REF)
+    b = tasks.add_task(state, "Nộp báo cáo", date(2026, 12, 23), None, None, REF)
+    c_ = tasks.add_task(state, "Điểm danh", date(2026, 12, 21), time(20, 0), None, REF,
+                        {"freq": "weekdays", "weekdays": [0, 1, 2, 3, 5, 6]})
+    done = tasks.add_task(state, "Đã xong", date(2026, 12, 22), time(8, 0), None, REF)
+    tasks.mark_done(state, [done["id"]], REF)
+    store.save(state)
+
+    c = TestClient(app_module.app)
+    assert c.get("/api/calendar").status_code == 401
+    assert c.get("/api/calendar", headers={"x-calendar-secret": "sai"}).status_code == 401
+    data = c.get("/api/calendar", headers={"x-calendar-secret": "cal-secret"}).json()
+    by_id = {t["id"]: t for t in data["tasks"]}
+    assert set(by_id) == {a["id"], b["id"], c_["id"]}
+    assert by_id[a["id"]] == {"id": a["id"], "title": f"#{a['id']} Họp phòng", "all_day": False,
+                              "date": "2026-12-22", "start": "2026-12-22T09:00:00+07:00", "repeat": ""}
+    assert by_id[b["id"]]["all_day"] and by_id[b["id"]]["date"] == "2026-12-23"
+    assert by_id[c_["id"]]["start"] == "2026-12-21T20:00:00+07:00"
+    assert by_id[c_["id"]]["repeat"] == "hằng ngày trừ T6"
+
+    assert c.post("/api/calendar/report", json={"text": "x"}).status_code == 401
+    r = c.post("/api/calendar/report", json={"text": "🗑 XEM TRƯỚC: 3 sự kiện"},
+               headers={"x-calendar-secret": "cal-secret"})
+    assert r.json() == {"sent": True} and fresh[-1] == ("owner123", "🗑 XEM TRƯỚC: 3 sự kiện")
+    r = c.post("/api/calendar/report", json={"text": "  "}, headers={"x-calendar-secret": "cal-secret"})
+    assert r.json() == {"sent": False}
+
+
+def test_calendar_secret_falls_back_to_gmail_secret(monkeypatch):
+    import importlib
+    monkeypatch.setenv("GMAIL_SECRET", "g-secret")
+    monkeypatch.delenv("CALENDAR_SECRET", raising=False)
+    cfg = importlib.reload(config)
+    try:
+        assert cfg.CALENDAR_SECRET == "g-secret"
+    finally:
+        monkeypatch.delenv("GMAIL_SECRET")
+        importlib.reload(config)
