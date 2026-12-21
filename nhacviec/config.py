@@ -12,6 +12,8 @@ ZALO_BOT_TOKEN = _env("ZALO_BOT_TOKEN")
 ZALO_WEBHOOK_SECRET = _env("ZALO_WEBHOOK_SECRET")
 OWNER_CHAT_ID = _env("OWNER_CHAT_ID")
 CRON_SECRET = _env("CRON_SECRET")
+# Khóa chung giữa Apps Script trong Gmail và bot. Để trống thì tắt tính năng nhắc Gmail.
+GMAIL_SECRET = _env("GMAIL_SECRET")
 
 # Nhà cung cấp AI để hiểu câu: "openai" (mặc định) hoặc "anthropic".
 AI_PROVIDER = _env("AI_PROVIDER", "openai").lower()
@@ -44,3 +46,11 @@ PRICE_INPUT_PER_M = float(_env("PRICE_INPUT_PER_M", "0.10"))
 PRICE_OUTPUT_PER_M = float(_env("PRICE_OUTPUT_PER_M", "0.50"))
 # Tỷ giá quy đổi sang VND (Vietcombank bán ra 17/12/2026 khoảng 26.260).
 USD_VND = float(_env("USD_VND", "26300"))
+
+# Thư có tiêu đề chứa các cụm này không được gửi sang Zalo (mã OTP, mã xác thực...).
+GMAIL_SKIP = [
+    x.strip().lower()
+    for x in _env("GMAIL_SKIP", "otp,mã xác thực,mã xác minh,mã xác nhận,mật khẩu một lần,"
+                  "verification code,security code,one-time").split(",")
+    if x.strip()
+]

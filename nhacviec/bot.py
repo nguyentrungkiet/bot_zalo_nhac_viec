@@ -3,7 +3,7 @@
 import logging
 from datetime import date, datetime, time
 
-from . import config, notes, parser, store, tasks, usage, zalo
+from . import config, gmail, notes, parser, store, tasks, usage, zalo
 
 log = logging.getLogger("nhacviec")
 
@@ -106,6 +106,9 @@ def apply(parsed: dict, state: dict, ref: datetime) -> str:
     if action == "week":
         return tasks.week_text(state, ref, usage.week_line(state, ref))
 
+    if action in ("gmail_off", "gmail_on"):
+        return gmail.set_muted(state, action == "gmail_off")
+
     return parsed.get("reply") or parser.HELP
 
 
@@ -188,3 +191,20 @@ def run_once(kind: str, execution_id: str, ref: datetime | None = None) -> bool:
     if text:
         zalo.send_message(config.OWNER_CHAT_ID, text)
     return bool(text)
+
+
+def handle_gmail(payload, ref: datetime | None = None) -> dict:
+    """Nhận thư mới từ Apps Script. Trong giờ yên tĩnh không nhận để Apps Script gửi lại
+    sau 5 giờ sáng; ngoài giờ đó gửi một tin Zalo gộp các thư chưa nhắc."""
+    ref = ref or tasks.now()
+    emails = gmail.normalize(payload)
+    if not config.OWNER_CHAT_ID or not emails:
+        return {"accepted": [], "sent": False}
+    if tasks.is_quiet(ref):
+        return {"accepted": [], "sent": False, "deferred": True}
+    state = store.load()
+    accepted, text = gmail.process(state, emails, ref)
+    store.save(state)
+    if text:
+        zalo.send_message(config.OWNER_CHAT_ID, text)
+    return {"accepted": accepted, "sent": bool(text)}

@@ -35,6 +35,17 @@ async def zalo_webhook(request: Request):
     return {"ok": True}
 
 
+@app.post("/api/gmail")
+async def gmail_hook(request: Request):
+    if not _same(config.GMAIL_SECRET, request.headers.get("x-gmail-secret", "")):
+        return JSONResponse({"error": "unauthorized"}, status_code=401)
+    try:
+        payload = await request.json()
+    except ValueError:
+        return JSONResponse({"error": "bad json"}, status_code=400)
+    return bot.handle_gmail(payload)
+
+
 @app.api_route("/api/tick", methods=["GET", "POST"])
 def tick(request: Request):
     if not _cron_ok(request):

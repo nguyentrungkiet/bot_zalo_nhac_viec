@@ -319,3 +319,77 @@ def test_week_summary(fresh):
     assert "1 việc quá hạn" in text and "Việc trễ" in text
     assert "Họp đầu năm" in text and "1 ghi chú" in text
     assert parser.quick_parse("tổng kết tuần")["action"] == "week"
+
+
+# ---------- Nhắc Gmail ----------
+
+def _mail(i, subject="Họp giao ban", sender='"Trưởng phòng" <tp@congty.vn>'):
+    return {"id": f"m{i}", "from": sender, "subject": subject, "date": "2026-12-21T02:30:00Z"}
+
+
+def test_gmail_hook_requires_secret(monkeypatch):
+    from fastapi.testclient import TestClient
+    import app as app_module
+    from nhacviec import config
+    monkeypatch.setattr(config, "GMAIL_SECRET", "gmail-secret")
+    c = TestClient(app_module.app)
+    assert c.post("/api/gmail", json={"emails": []}).status_code == 401
+    assert c.post("/api/gmail", json={"emails": []}, headers={"x-gmail-secret": "sai"}).status_code == 401
+    monkeypatch.setattr(config, "GMAIL_SECRET", "")
+    assert c.post("/api/gmail", json={"emails": []}, headers={"x-gmail-secret": ""}).status_code == 401
+
+
+def test_gmail_sends_sender_and_subject_once(fresh):
+    from nhacviec import bot
+    ref = datetime(2026, 12, 21, 9, 45, tzinfo=TZ)
+    out = bot.handle_gmail({"emails": [_mail(1), _mail(2, "Nộp điểm gấp", "gv@truong.edu.vn")]}, ref)
+    assert out == {"accepted": ["m1", "m2"], "sent": True}
+    assert len(fresh) == 1
+    text = fresh[0][1]
+    assert "📧 Thư mới (2)" in text
+    assert "• Trưởng phòng: Họp giao ban (09:30)" in text
+    assert "• gv@truong.edu.vn: Nộp điểm gấp" in text
+    assert "congty.vn" not in text  # chỉ hiện tên khi có tên
+    # Gửi lại cùng thư: nhận nhưng không nhắc lần hai
+    out = bot.handle_gmail({"emails": [_mail(1)]}, ref)
+    assert out == {"accepted": ["m1"], "sent": False}
+    assert len(fresh) == 1
+
+
+def test_gmail_quiet_hours_defers_without_storing(fresh):
+    from nhacviec import bot, store
+    night = datetime(2026, 12, 21, 23, 0, tzinfo=TZ)
+    out = bot.handle_gmail({"emails": [_mail(1)]}, night)
+    assert out["accepted"] == [] and out["deferred"]
+    assert fresh == []
+    assert "gmail_seen" not in store.load()
+    morning = datetime(2026, 12, 22, 5, 5, tzinfo=TZ)
+    assert bot.handle_gmail({"emails": [_mail(1)]}, morning)["sent"]
+    assert "(09:30 21/12)" in fresh[0][1]
+
+
+def test_gmail_skips_otp_and_respects_mute(fresh):
+    from nhacviec import bot
+    ref = datetime(2026, 12, 21, 10, 0, tzinfo=TZ)
+    out = bot.handle_gmail({"emails": [_mail(1, "Mã OTP của bạn là 123456")]}, ref)
+    assert out == {"accepted": ["m1"], "sent": False}
+    assert fresh == []
+
+    bot.handle_update(_update("tắt gmail", "g1"))
+    assert "Đã tắt nhắc Gmail" in fresh[-1][1]
+    n = len(fresh)
+    assert bot.handle_gmail({"emails": [_mail(2)]}, ref) == {"accepted": ["m2"], "sent": False}
+    assert len(fresh) == n
+    bot.handle_update(_update("bật gmail", "g2"))
+    assert bot.handle_gmail({"emails": [_mail(3)]}, ref)["sent"]
+
+
+def test_gmail_ignores_bad_payload_and_caps_lines(fresh):
+    from nhacviec import bot
+    ref = datetime(2026, 12, 21, 10, 0, tzinfo=TZ)
+    assert bot.handle_gmail("rác", ref) == {"accepted": [], "sent": False}
+    assert bot.handle_gmail({"emails": [{"from": "x"}]}, ref) == {"accepted": [], "sent": False}
+    bot.handle_gmail({"emails": [_mail(i, "x" * 300) for i in range(12)]}, ref)
+    text = fresh[-1][1]
+    assert "… và 2 thư nữa" in text
+    assert max(len(line) for line in text.splitlines()) < 200

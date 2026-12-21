@@ -16,6 +16,7 @@ bot ghi nhớ và nhắc trước hạn. Chạy miễn phí trên Vercel (gói H
 - Lệnh ngắn không cần AI: `ds`, `hôm nay`, `mai`, `tuần này`, `quá hạn`, `xong 3`, `xoá 3`, `help`.
 - Dời việc: "dời việc 3 sang 10h thứ 5".
 - Thống kê chi phí AI: nhắn `chi phí` để xem số lần gọi, token vào/ra, tiền (USD và VND) của hôm nay, tháng này, tổng, và dự kiến cả tháng. Tóm tắt sáng có thêm dòng chi phí hôm qua.
+- Nhắc thư Gmail mới: một Apps Script chạy trong Gmail của bạn, 5 phút kiểm tra một lần, gửi người gửi và tiêu đề những thư quan trọng sang Zalo. Xem mục [Nhắc thư Gmail](#nhắc-thư-gmail). Tắt hoặc bật bằng `tắt gmail`, `bật gmail`.
 - Giờ yên tĩnh 21:00 đến 5:00: không gửi nhắc lẻ.
 - Chỉ trả lời đúng tài khoản Zalo của bạn (`OWNER_CHAT_ID`).
 
@@ -26,6 +27,7 @@ bot ghi nhớ và nhắc trước hạn. Chạy miễn phí trên Vercel (gói H
 | Nhận tin | Zalo Bot gọi webhook `POST /api/zalo`, có kiểm tra header `X-Bot-Api-Secret-Token` |
 | Hiểu câu | OpenAI Responses API, mô hình `gpt-6-luna`, reasoning effort thấp, trả JSON theo schema (strict). Có thể đổi sang Claude bằng `AI_PROVIDER=anthropic` |
 | Lưu dữ liệu | Upstash Redis, một khoá JSON |
+| Nhắc Gmail | Apps Script trong tài khoản Google của bạn gọi `POST /api/gmail`, có kiểm tra header `X-Gmail-Secret` |
 | Hẹn giờ | Vercel Schedules trong `vercel.json`: `tick` mỗi 15 phút (nhắc, báo trễ hạn, chuyển việc lặp lại), `morning` 5:00, `nag` mỗi 2 giờ 7:00 đến 21:00, `week` 20:00 Chủ nhật |
 
 Gói Hobby của Vercel cho lịch chạy lệch tối đa 15 phút, nên tin nhắc có thể đến sớm hoặc trễ khoảng 15 phút.
@@ -43,7 +45,7 @@ Gói Hobby của Vercel cho lịch chạy lệch tối đa 15 phút, nên tin nh
    | `CRON_SECRET` | chuỗi ngẫu nhiên tối thiểu 16 ký tự |
    | `OPENAI_API_KEY` | khoá API OpenAI (https://platform.openai.com/api-keys) |
 
-   Không bắt buộc: `OPENAI_MODEL` (mặc định `gpt-6-luna`), `DEFAULT_REMIND_MINUTES` (mặc định `1440,60`), `REPEAT_REMIND_MINUTES` cho việc lặp lại (mặc định `30,0`), `QUIET_START`, `QUIET_END`.
+   Không bắt buộc: `GMAIL_SECRET` để bật nhắc thư Gmail (xem mục Nhắc thư Gmail), `OPENAI_MODEL` (mặc định `gpt-6-luna`), `DEFAULT_REMIND_MINUTES` (mặc định `1440,60`), `REPEAT_REMIND_MINUTES` cho việc lặp lại (mặc định `30,0`), `QUIET_START`, `QUIET_END`.
    Giá dùng để ước tính chi phí: `PRICE_INPUT_PER_M` (mặc định `0.10`), `PRICE_OUTPUT_PER_M` (mặc định `0.50`), tính bằng USD cho 1 triệu token, đúng giá `gpt-6-luna`; `USD_VND` (mặc định `26300`). Đổi mô hình thì sửa giá theo https://developers.openai.com/api/docs/pricing.
    Muốn dùng Claude thay OpenAI: đặt `AI_PROVIDER=anthropic`, `ANTHROPIC_API_KEY`, và tuỳ chọn `ANTHROPIC_MODEL` (mặc định `claude-opus-5-5`, hoặc `claude-haiku-5-5` cho rẻ).
 3. **Upstash Redis:** trong dự án Vercel, mở tab Storage, chọn Upstash for Redis (gói Free), kết nối vào dự án. Vercel tự thêm `KV_REST_API_URL` và `KV_REST_API_TOKEN`. Sau đó Redeploy.
@@ -57,6 +59,40 @@ Gói Hobby của Vercel cho lịch chạy lệch tối đa 15 phút, nên tin nh
 5. **Thử:** nhắn `help` cho bot trên Zalo.
 
 Nếu chưa biết `OWNER_CHAT_ID`, để trống, triển khai, nhắn bot một tin: bot sẽ trả lời mã chat của bạn.
+
+## Nhắc thư Gmail
+
+Bot không giữ khoá Gmail nào. Một Google Apps Script chạy ngay trong tài khoản Google của bạn,
+lọc thư, rồi chỉ gửi **mã thư, người gửi, tiêu đề, giờ nhận** cho bot. Nội dung thư không rời khỏi Gmail
+và không đi qua AI. Bot chỉ lưu mã thư đã nhắc để không nhắc trùng.
+
+Thư được nhắc khi chưa đọc, nhận trong 24 giờ qua, và khớp một trong các điều kiện:
+
+- người gửi nằm trong `IMPORTANT_SENDERS` (ở bất kỳ mục nào của Gmail);
+- có nhãn `NhacZalo` (tạo bộ lọc trong Gmail để tự gắn nhãn này);
+- nằm trong hộp Chính và tiêu đề có từ trong `KEYWORDS` (mặc định: họp, gấp, hạn, deadline, khẩn).
+
+Thư từ người gửi trong `SKIP_SENDERS` và thư có tiêu đề kiểu mã OTP, mã xác thực bị bỏ qua
+(biến `GMAIL_SKIP` trên Vercel). Từ 21:00 đến 5:00 bot không nhận thư; Apps Script gửi lại sau 5:00.
+Nhiều thư được gộp vào một tin Zalo, tối đa 10 dòng.
+
+Cài đặt (khoảng 5 phút):
+
+1. Trên Vercel thêm biến `GMAIL_SECRET`: chuỗi ngẫu nhiên tối thiểu 16 ký tự. Redeploy.
+2. Mở https://script.google.com bằng tài khoản Gmail cần theo dõi, bấm **New project**, xoá nội dung có sẵn
+   trong `Code.gs`, dán toàn bộ tệp [`scripts/gmail_apps_script.js`](scripts/gmail_apps_script.js).
+3. Sửa khối `CONFIG` ở đầu tệp: thêm người gửi quan trọng, từ khoá, người gửi cần bỏ qua. Bấm lưu.
+4. **Project Settings** (biểu tượng bánh răng) > **Script Properties** > **Add script property**:
+   tên `GMAIL_SECRET`, giá trị giống trên Vercel.
+5. Quay lại **Editor**, chọn hàm `setup` ở thanh trên, bấm **Run**. Google hỏi quyền: chọn tài khoản,
+   bấm **Advanced** > **Go to ... (unsafe)** (vì script do chính bạn tạo, chưa qua Google duyệt) > **Allow**.
+6. Xem **Execution log**: dòng "Câu tìm kiếm Gmail" cho biết điều kiện lọc. Có thể dán câu đó vào ô tìm
+   kiếm Gmail để thử xem những thư nào sẽ được nhắc.
+
+Đổi cấu hình thì sửa `CONFIG` rồi lưu, không cần chạy lại `setup`. Muốn gỡ hẳn: chạy hàm `teardown`.
+
+Lưu ý riêng tư: tiêu đề thư sẽ đi qua máy chủ Zalo. Đừng đưa vào danh sách người gửi có thư chứa
+thông tin nhạy cảm trong tiêu đề.
 
 ## Chạy kiểm thử
 
