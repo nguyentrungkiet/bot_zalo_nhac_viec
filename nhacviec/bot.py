@@ -3,7 +3,7 @@
 import logging
 from datetime import date, datetime, time
 
-from . import config, gmail, notes, parser, store, tasks, usage, zalo
+from . import config, gmail, lichct, notes, parser, store, tasks, usage, zalo
 
 log = logging.getLogger("nhacviec")
 
@@ -22,7 +22,7 @@ def _time(s: str | None) -> time | None:
         return None
 
 
-def apply(parsed: dict, state: dict, ref: datetime) -> str:
+def apply(parsed: dict, state: dict, ref: datetime, client=None) -> str:
     """Thực hiện ý định đã phân tích, trả về câu trả lời cho người dùng."""
     action = parsed.get("action")
     today = ref.date()
@@ -106,6 +106,14 @@ def apply(parsed: dict, state: dict, ref: datetime) -> str:
     if action == "week":
         return tasks.week_text(state, ref, usage.week_line(state, ref))
 
+    if action == "lichct":
+        try:
+            news = lichct.sync(state, ref, client)
+        except Exception:
+            log.exception("Lỗi đọc lịch công tác")
+            news = "Mình chưa đọc được trang lịch công tác lúc này, sẽ thử lại vào lần kiểm tra sau."
+        return (news + "\n\n" if news else "Không có lịch công tác mới.\n") + lichct.upcoming(state, ref)
+
     if action in ("gmail_off", "gmail_on"):
         return gmail.set_muted(state, action == "gmail_off")
 
@@ -134,7 +142,7 @@ def handle_update(update: dict, client=None) -> None:
     else:
         ref = tasks.now()
         try:
-            reply = apply(parser.parse(text, state, ref, client), state, ref)
+            reply = apply(parser.parse(text, state, ref, client), state, ref, client)
         except Exception:
             log.exception("Lỗi khi xử lý tin nhắn")
             reply = "Mình gặp lỗi khi hiểu tin này. Bạn thử lại sau ít phút, hoặc dùng lệnh ngắn như \"ds\", \"xong 3\"."
@@ -158,6 +166,7 @@ def run_tick(ref: datetime | None = None) -> int:
         zalo.send_message(config.OWNER_CHAT_ID, tasks.fmt_reminder(task, rem, ref))
         rem["sent"] = True
         sent += 1
+    tasks.expire_auto(state, ref)
     late = tasks.overdue_alerts(state, ref)
     if late:
         zalo.send_message(config.OWNER_CHAT_ID, tasks.fmt_overdue(late, ref))
@@ -178,6 +187,7 @@ def run_once(kind: str, execution_id: str, ref: datetime | None = None) -> bool:
     if store.already_seen(state, f"{kind}:{execution_id}"):
         return False
     tasks.roll_recurring(state, ref)
+    tasks.expire_auto(state, ref)
     if kind == "week":
         text = tasks.week_text(state, ref, usage.week_line(state, ref))
     elif kind == "morning":
@@ -208,3 +218,22 @@ def handle_gmail(payload, ref: datetime | None = None) -> dict:
     if text:
         zalo.send_message(config.OWNER_CHAT_ID, text)
     return {"accepted": accepted, "sent": bool(text)}
+
+
+def run_lichct(execution_id: str, ref: datetime | None = None, client=None) -> bool:
+    """Đọc lịch công tác theo lịch (6:00 và 17:00). Chỉ nhắn khi có lịch mới hoặc thay đổi."""
+    ref = ref or tasks.now()
+    if not config.OWNER_CHAT_ID:
+        return False
+    state = store.load()
+    if store.already_seen(state, f"lichct:{execution_id}"):
+        return False
+    try:
+        text = lichct.sync(state, ref, client)
+    except Exception:
+        log.exception("Lỗi đọc lịch công tác")
+        text = ""
+    store.save(state)
+    if text:
+        zalo.send_message(config.OWNER_CHAT_ID, text)
+    return bool(text)

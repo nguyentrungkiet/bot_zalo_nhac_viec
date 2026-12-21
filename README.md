@@ -16,6 +16,7 @@ bot ghi nhớ và nhắc trước hạn. Chạy miễn phí trên Vercel (gói H
 - Lệnh ngắn không cần AI: `ds`, `hôm nay`, `mai`, `tuần này`, `quá hạn`, `xong 3`, `xoá 3`, `help`.
 - Dời việc: "dời việc 3 sang 10h thứ 5".
 - Thống kê chi phí AI: nhắn `chi phí` để xem số lần gọi, token vào/ra, tiền (USD và VND) của hôm nay, tháng này, tổng, và dự kiến cả tháng. Tóm tắt sáng có thêm dòng chi phí hôm qua.
+- Lịch công tác của trường: 6:00 và 17:00 mỗi ngày bot đọc PDF "Lịch công tác tuần" trên trang của Viện, tự thêm các lịch có tên bạn hoặc "Lãnh đạo các CTĐT", "Lãnh đạo chương trình", "Toàn thể Giảng viên Viện Công nghệ số", nhắc trước 3 giờ. Xem mục [Lịch công tác](#lịch-công-tác).
 - Nhắc thư Gmail mới: một Apps Script chạy trong Gmail của bạn, 5 phút kiểm tra một lần, gửi người gửi và tiêu đề những thư quan trọng sang Zalo. Xem mục [Nhắc thư Gmail](#nhắc-thư-gmail). Tắt hoặc bật bằng `tắt gmail`, `bật gmail`.
 - Giờ yên tĩnh 21:00 đến 5:00: không gửi nhắc lẻ.
 - Chỉ trả lời đúng tài khoản Zalo của bạn (`OWNER_CHAT_ID`).
@@ -27,8 +28,9 @@ bot ghi nhớ và nhắc trước hạn. Chạy miễn phí trên Vercel (gói H
 | Nhận tin | Zalo Bot gọi webhook `POST /api/zalo`, có kiểm tra header `X-Bot-Api-Secret-Token` |
 | Hiểu câu | OpenAI Responses API, mô hình `gpt-6-luna`, reasoning effort thấp, trả JSON theo schema (strict). Có thể đổi sang Claude bằng `AI_PROVIDER=anthropic` |
 | Lưu dữ liệu | Upstash Redis, một khoá JSON |
+| Lịch công tác | Đọc trang danh mục bằng HTTP, tải PDF tuần mới nhất, `pypdf` lấy chữ, AI tách thành từng dòng lịch |
 | Nhắc Gmail | Apps Script trong tài khoản Google của bạn gọi `POST /api/gmail`, có kiểm tra header `X-Gmail-Secret` |
-| Hẹn giờ | Vercel Schedules trong `vercel.json`: `tick` mỗi 15 phút (nhắc, báo trễ hạn, chuyển việc lặp lại), `morning` 5:00, `nag` mỗi 2 giờ 7:00 đến 21:00, `week` 20:00 Chủ nhật |
+| Hẹn giờ | Vercel Schedules trong `vercel.json`: `tick` mỗi 15 phút (nhắc, báo trễ hạn, chuyển việc lặp lại), `morning` 5:00, `nag` mỗi 2 giờ 7:00 đến 21:00, `week` 20:00 Chủ nhật, `lichct` 6:00 và 17:00 |
 
 Gói Hobby của Vercel cho lịch chạy lệch tối đa 15 phút, nên tin nhắc có thể đến sớm hoặc trễ khoảng 15 phút.
 
@@ -59,6 +61,24 @@ Gói Hobby của Vercel cho lịch chạy lệch tối đa 15 phút, nên tin nh
 5. **Thử:** nhắn `help` cho bot trên Zalo.
 
 Nếu chưa biết `OWNER_CHAT_ID`, để trống, triển khai, nhắn bot một tin: bot sẽ trả lời mã chat của bạn.
+
+## Lịch công tác
+
+Trang https://vcns.tdmu.edu.vn/danh-muc/lich-cong-tac/03f783d0-cfbb-4ddb-a055-5d1e344fa712 đăng mỗi tuần
+một bài, lịch nằm trong tệp PDF. Lúc 6:00 và 17:00 bot:
+
+1. đọc 2 bài mới nhất, tải PDF; PDF không đổi so với lần trước thì bỏ qua (không tốn AI);
+2. nhờ AI tách PDF thành từng dòng lịch (ngày, giờ bắt đầu, nội dung, thành phần, địa điểm);
+3. so cột Nội dung và Thành phần với các cụm cần theo dõi, không phân biệt dấu và chữ hoa;
+4. thêm lịch khớp (chưa qua) vào danh sách việc, nhắc trước 3 giờ, rồi nhắn bạn danh sách vừa thêm.
+
+Lịch có nhiều ca (ví dụ coi thi) lấy giờ ca sớm nhất; lịch không ghi giờ nhắc lúc 20:00 hôm trước.
+Lịch tự thêm sẽ tự chuyển sang "xong" khi qua giờ, không bị báo quá hạn. Nếu trường đăng lại PDF và một
+lịch đã thêm không còn nữa, bot báo để bạn tự xoá. Nhắn `lịch công tác` để kiểm tra ngay và xem các lịch sắp tới.
+
+Biến tuỳ chọn: `LICH_CT_KEYWORDS` (các cụm cách nhau bằng dấu phẩy, mặc định
+`Nguyễn Trung Kiệt,Lãnh đạo các CTĐT,Lãnh đạo chương trình,Toàn thể Giảng viên Viện Công nghệ số`),
+`LICH_CT_REMIND_MINUTES` (mặc định `180`), `LICH_CT_WEEKS` (mặc định `2`), `LICH_CT_URL`.
 
 ## Nhắc thư Gmail
 

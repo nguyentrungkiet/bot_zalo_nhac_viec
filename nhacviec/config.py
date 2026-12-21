@@ -54,3 +54,13 @@ GMAIL_SKIP = [
                   "verification code,security code,one-time").split(",")
     if x.strip()
 ]
+
+# Lịch công tác của trường: trang danh mục, số tuần mới nhất cần đọc, cụm từ cần theo dõi, mức nhắc.
+LICH_CT_URL = _env("LICH_CT_URL",
+                   "https://vcns.tdmu.edu.vn/danh-muc/lich-cong-tac/03f783d0-cfbb-4ddb-a055-5d1e344fa712")
+LICH_CT_WEEKS = int(_env("LICH_CT_WEEKS", "2"))
+LICH_CT_KEYWORDS = [
+    x.strip() for x in _env("LICH_CT_KEYWORDS", "Nguyễn Trung Kiệt,Lãnh đạo các CTĐT,Lãnh đạo chương trình,"
+                            "Toàn thể Giảng viên Viện Công nghệ số").split(",") if x.strip()
+]
+LICH_CT_REMIND_MINUTES = [int(x) for x in _env("LICH_CT_REMIND_MINUTES", "180").split(",") if x.strip()]

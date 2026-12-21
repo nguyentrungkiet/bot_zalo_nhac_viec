@@ -393,3 +393,112 @@ def test_gmail_ignores_bad_payload_and_caps_lines(fresh):
     text = fresh[-1][1]
     assert "… và 2 thư nữa" in text
     assert max(len(line) for line in text.splitlines()) < 200
+
+
+# ---------- Lịch công tác ----------
+
+LIST_HTML = """<div class="list-group">
+<a href="/bai-viet/lich-cong-tac-tuan-522026/abc" class="list-group-item"><div><h6 class="mb-1">L&#x1ECA;CH C&#xD4;NG T&#xC1;C TU&#x1EA6;N 52_2026</h6></div><small>20/12/2026</small></a>
+<a href="/bai-viet/lich-cong-tac-tuan-512026/def" class="list-group-item"><h6>LỊCH CÔNG TÁC TUẦN 51_2026</h6></a>
+</div>"""
+POST_HTML = """<h6><b><a href="https://vcns.tdmu.edu.vn/resources/2885ed02-1582-4ef8-91e1-4288b267768a"><i></i> TẢI VỀ FILE PDF</a></b></h6>
+<iframe src="/web/viewer.html?file=https://vcns.tdmu.edu.vn/resources/2885ed02-1582-4ef8-91e1-4288b267768a"></iframe>"""
+
+W52 = [
+    {"date": "2026-12-21", "start": "07:15", "location": "",
+     "content": "Coi thi kết thúc học phần HKI. Ca thi: 07:15, 09:00. Cán bộ giám sát: ThS. Nguyễn Trung Kiệt.",
+     "participants": ""},
+    {"date": "2026-12-21", "start": "08:00", "location": "Phòng B301",
+     "content": "Họp chuẩn bị tham gia triển lãm",
+     "participants": "Lãnh đạo Viện; ThS. Nguyen Trung Kiet; ThS. Lê Thị Thùy Trang"},
+    {"date": "2026-12-21", "start": "09:15", "location": "Phòng B301",
+     "content": "Lãnh đạo Viện họp Tổ thư ký.", "participants": "Lãnh đạo Viện; Tổ thư ký Viện"},
+    {"date": "2026-12-22", "start": "10:45", "location": "Online https://tdmu.dev/u7tev",
+     "content": "Họp chuẩn bị chấm Báo cáo tốt nghiệp",
+     "participants": "Lãnh đạo Viện; Lãnh đạo các CTĐT; Toàn thể Giảng viên Viện Công nghệ số"},
+    {"date": "2026-12-19", "start": "08:00", "location": "",
+     "content": "Họp cũ đã qua", "participants": "ThS. Nguyễn Trung Kiệt"},
+]
+
+
+class FakeSite:
+    def __init__(self):
+        self.pdf = b"pdf-v1"
+        self.urls = []
+
+    def __call__(self, url):
+        self.urls.append(url)
+        if "/danh-muc/" in url:
+            return LIST_HTML.encode()
+        if "/bai-viet/" in url:
+            return POST_HTML.encode()
+        return self.pdf
+
+
+def test_lichct_parsing_helpers():
+    from nhacviec import lichct
+    base = "https://vcns.tdmu.edu.vn/danh-muc/lich-cong-tac/x"
+    posts = lichct.list_posts(LIST_HTML, base, 2)
+    assert posts[0] == ("LỊCH CÔNG TÁC TUẦN 52_2026", "https://vcns.tdmu.edu.vn/bai-viet/lich-cong-tac-tuan-522026/abc")
+    assert len(posts) == 2
+    assert lichct.find_pdf(POST_HTML, posts[0][1]).endswith("/resources/2885ed02-1582-4ef8-91e1-4288b267768a")
+    assert lichct.norm("Lãnh đạo các CTĐT") == "lanh dao cac ctdt"
+    assert [lichct.matches(e) for e in W52] == [True, True, False, True, True]
+
+
+def test_lichct_sync_adds_matching_events_once(monkeypatch):
+    from nhacviec import lichct
+    monkeypatch.setattr(config, "LICH_CT_WEEKS", 1)
+    monkeypatch.setattr(lichct, "pdf_text", lambda data: data.decode())
+    site, ai = FakeSite(), FakeOpenAI({"events": W52})
+    ref = datetime(2026, 12, 20, 18, 0, tzinfo=TZ)
+    state = store.empty_state()
+
+    msg = lichct.sync(state, ref, ai, site)
+    assert "đã thêm 3 lịch" in msg
+    titles = [t["title"] for t in state["tasks"].values()]
+    assert any(t.startswith("Coi thi") for t in titles)
+    assert "Họp chuẩn bị tham gia triển lãm [Phòng B301]" in titles
+    assert not any("Tổ thư ký" in t or "Họp cũ" in t for t in titles)
+    meeting = next(t for t in state["tasks"].values() if "triển lãm" in t["title"])
+    assert [r["at"] for r in meeting["reminders"]] == ["2026-12-21T05:00:00+07:00"]
+    assert meeting["source"] == "lichct"
+    assert "lich_cong_tac" == ai.calls[0]["text"]["format"]["name"]
+
+    # PDF không đổi: không gọi AI, không thêm trùng
+    assert lichct.sync(state, ref, ai, site) == ""
+    assert len(ai.calls) == 1 and len(state["tasks"]) == 3
+
+    # Bản mới bỏ một lịch, thêm lại các lịch cũ: chỉ báo thay đổi, không thêm trùng
+    site.pdf = b"pdf-v2"
+    ai.payload = {"events": [W52[0], W52[2], W52[3]]}
+    msg = lichct.sync(state, ref, ai, site)
+    assert "có thể đã đổi hoặc huỷ" in msg and "triển lãm" in msg
+    assert len(state["tasks"]) == 3
+
+
+def test_lichct_tasks_finish_silently_after_meeting(fresh, monkeypatch):
+    from nhacviec import lichct
+    monkeypatch.setattr(config, "LICH_CT_WEEKS", 1)
+    monkeypatch.setattr(lichct, "pdf_text", lambda data: data.decode())
+    state = store.empty_state()
+    lichct.sync(state, datetime(2026, 12, 20, 18, 0, tzinfo=TZ), FakeOpenAI({"events": W52}), FakeSite())
+    store.save(state)
+    bot.run_tick(datetime(2026, 12, 21, 9, 0, tzinfo=TZ))
+    state = store.load()
+    meeting = next(t for t in state["tasks"].values() if "triển lãm" in t["title"])
+    assert meeting["done"]
+    assert not any("quá hạn" in text for _, text in fresh)
+
+
+def test_lichct_command_and_endpoint(fresh, monkeypatch):
+    from nhacviec import lichct
+    monkeypatch.setattr(lichct, "sync", lambda state, ref, client=None: "📅 Lịch công tác: đã thêm 1 lịch có tên anh:")
+    assert parser.quick_parse("Lịch công tác")["action"] == "lichct"
+    bot.handle_update(_update("lịch công tác", "l1"))
+    assert "đã thêm 1 lịch" in fresh[-1][1]
+
+    c = TestClient(app_module.app)
+    assert c.get("/api/lichct").status_code == 401
+    r = c.get("/api/lichct", headers={"authorization": "Bearer cron-secret-for-tests", "ce-id": "e1"})
+    assert r.json() == {"sent": True}

@@ -101,6 +101,7 @@ HELP = """Cách dùng bot nhắc việc:
 • Ghi chú nhanh: "ghi chú: mua mực in"; xem: "ghi chú"; xoá: "xoá ghi chú 2"
 • Tổng kết tuần: "tổng kết tuần" (bot cũng tự gửi lúc 20:00 Chủ nhật)
 • Xem token và tiền AI đã tốn: "chi phí"
+• Lịch công tác trường: bot tự đọc 6:00 và 17:00, thêm lịch có tên bạn, nhắc trước 3 giờ; xem ngay: "lịch công tác"
 • Nhắc thư Gmail mới (cần cài Apps Script): "tắt gmail" / "bật gmail"
 Bot nhắc trước 1 ngày và 1 giờ (việc lặp lại: trước 30 phút và đúng giờ), báo ngay khi việc quá hạn,
 gửi tóm tắt lúc 5:00 sáng và nhắc việc chưa xong mỗi 2 giờ từ 7:00 đến 21:00."""
@@ -124,6 +125,7 @@ NOTE_RE = re.compile(r"^(?:ghi chú|ghi chu|gc|note)\s*[:\-]\s*(.+)$|^(?:ghi ch�
 QUICK_COST = {"chi phí", "chi phi", "chiphi", "token", "/cost", "cost", "tiền ai", "phí"}
 QUICK_GMAIL = {"tắt gmail": "gmail_off", "tat gmail": "gmail_off", "tắt mail": "gmail_off",
                "bật gmail": "gmail_on", "bat gmail": "gmail_on", "bật mail": "gmail_on"}
+QUICK_LICHCT = {"lịch công tác", "lich cong tac", "lct", "lịch trường", "lich truong"}
 QUICK_HELP = {"help", "/help", "/start", "hướng dẫn", "huong dan", "?", "giúp", "trợ giúp"}
 
 
@@ -144,6 +146,8 @@ def quick_parse(text: str) -> dict | None:
     m = NOTE_RE.match(text.strip())
     if m and not re.match(r"^(ghi chú|ghi chu)\s+\d", t):
         return empty("note", note_text=(m.group(1) or m.group(2)).strip())
+    if t in QUICK_LICHCT:
+        return empty("lichct")
     if t in QUICK_GMAIL:
         return empty(QUICK_GMAIL[t])
     if t in QUICK_HELP:
@@ -197,31 +201,32 @@ def _openai_schema(node):
     return node
 
 
-OPENAI_SCHEMA = _openai_schema(SCHEMA)
-
-
-def openai_parse(text: str, state: dict, ref: datetime, client=None) -> dict:
+def openai_json(system: str, user: str, schema: dict, name: str, state: dict, ref: datetime,
+                client=None) -> dict | None:
+    """Gọi OpenAI Responses với structured output. Trả None khi bị từ chối hoặc không xong."""
     from openai import OpenAI
 
     client = client or OpenAI()
     resp = client.responses.create(
         model=config.OPENAI_MODEL,
-        instructions=SYSTEM,
-        input=_user_message(text, state, ref),
+        instructions=system,
+        input=user,
         reasoning={"effort": "low"},
-        max_output_tokens=4000,
-        text={"format": {"type": "json_schema", "name": "lenh_nhac_viec",
-                         "schema": OPENAI_SCHEMA, "strict": True}},
+        max_output_tokens=8000,
+        text={"format": {"type": "json_schema", "name": name,
+                         "schema": _openai_schema(schema), "strict": True}},
     )
     u = getattr(resp, "usage", None)
     if u is not None:
         usage.record(state, ref, getattr(u, "input_tokens", 0), getattr(u, "output_tokens", 0))
     if resp.status != "completed" or not resp.output_text:
-        return empty("chat", reply=REFUSED)
+        return None
     return json.loads(resp.output_text)
 
 
-def anthropic_parse(text: str, state: dict, ref: datetime, client=None) -> dict:
+def anthropic_json(system: str, user: str, schema: dict, state: dict, ref: datetime,
+                   client=None) -> dict | None:
+    """Gọi Claude với structured output. Trả None khi bị từ chối."""
     import anthropic
 
     client = client or anthropic.Anthropic()
@@ -230,25 +235,30 @@ def anthropic_parse(text: str, state: dict, ref: datetime, client=None) -> dict:
         kwargs = {"betas": ["server-side-fallback-2026-07-01"], "fallbacks": "default"}
     resp = client.beta.messages.create(
         model=config.ANTHROPIC_MODEL,
-        max_tokens=4000,
-        system=SYSTEM,
-        messages=[{"role": "user", "content": _user_message(text, state, ref)}],
-        output_config={"effort": "low", "format": {"type": "json_schema", "schema": SCHEMA}},
+        max_tokens=8000,
+        system=system,
+        messages=[{"role": "user", "content": user}],
+        output_config={"effort": "low", "format": {"type": "json_schema", "schema": schema}},
         **kwargs,
     )
     u = getattr(resp, "usage", None)
     if u is not None:
         usage.record(state, ref, getattr(u, "input_tokens", 0), getattr(u, "output_tokens", 0))
     if resp.stop_reason == "refusal":
-        return empty("chat", reply=REFUSED)
-    raw = next(b.text for b in resp.content if b.type == "text")
-    return json.loads(raw)
+        return None
+    return json.loads(next(b.text for b in resp.content if b.type == "text"))
+
+
+def ai_json(system: str, user: str, schema: dict, name: str, state: dict, ref: datetime,
+            client=None) -> dict | None:
+    if config.AI_PROVIDER == "anthropic":
+        return anthropic_json(system, user, schema, state, ref, client)
+    return openai_json(system, user, schema, name, state, ref, client)
 
 
 def ai_parse(text: str, state: dict, ref: datetime, client=None) -> dict:
-    if config.AI_PROVIDER == "anthropic":
-        return anthropic_parse(text, state, ref, client)
-    return openai_parse(text, state, ref, client)
+    out = ai_json(SYSTEM, _user_message(text, state, ref), SCHEMA, "lenh_nhac_viec", state, ref, client)
+    return out if out is not None else empty("chat", reply=REFUSED)
 
 
 def parse(text: str, state: dict, ref: datetime, client=None) -> dict:
