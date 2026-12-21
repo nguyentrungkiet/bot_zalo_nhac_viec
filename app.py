@@ -6,7 +6,7 @@ import logging
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
-from nhacviec import bot, config
+from nhacviec import bot, config, gcal, tasks, store, zalo
 
 logging.basicConfig(level=logging.INFO)
 app = FastAPI(title="Bot nhắc việc Zalo")
@@ -44,6 +44,30 @@ async def gmail_hook(request: Request):
     except ValueError:
         return JSONResponse({"error": "bad json"}, status_code=400)
     return bot.handle_gmail(payload)
+
+
+def _calendar_ok(request: Request) -> bool:
+    return _same(config.CALENDAR_SECRET, request.headers.get("x-calendar-secret", ""))
+
+
+@app.get("/api/calendar")
+def calendar_feed(request: Request):
+    if not _calendar_ok(request):
+        return JSONResponse({"error": "unauthorized"}, status_code=401)
+    return gcal.feed(store.load(), tasks.now())
+
+
+@app.post("/api/calendar/report")
+async def calendar_report(request: Request):
+    if not _calendar_ok(request):
+        return JSONResponse({"error": "unauthorized"}, status_code=401)
+    try:
+        text = gcal.report_text(await request.json())
+    except ValueError:
+        return JSONResponse({"error": "bad json"}, status_code=400)
+    if text and config.OWNER_CHAT_ID:
+        zalo.send_message(config.OWNER_CHAT_ID, text)
+    return {"sent": bool(text)}
 
 
 @app.api_route("/api/tick", methods=["GET", "POST"])

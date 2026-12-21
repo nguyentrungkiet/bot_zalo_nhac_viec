@@ -14,6 +14,8 @@ OWNER_CHAT_ID = _env("OWNER_CHAT_ID")
 CRON_SECRET = _env("CRON_SECRET")
 # Khóa chung giữa Apps Script trong Gmail và bot. Để trống thì tắt tính năng nhắc Gmail.
 GMAIL_SECRET = _env("GMAIL_SECRET")
+# Khóa cho Apps Script đồng bộ Google Calendar; để trống thì dùng chung GMAIL_SECRET.
+CALENDAR_SECRET = _env("CALENDAR_SECRET") or GMAIL_SECRET
 
 # Nhà cung cấp AI để hiểu câu: "openai" (mặc định) hoặc "anthropic".
 AI_PROVIDER = _env("AI_PROVIDER", "openai").lower()

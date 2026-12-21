@@ -19,6 +19,7 @@ bot ghi nhớ và nhắc trước hạn. Chạy miễn phí trên Vercel (gói H
 - Thống kê tháng: `thống kê tháng`, `thống kê tháng trước`; bot tự gửi thống kê tháng trước lúc 8:00 ngày 1. Gồm số lần hoàn thành, tỷ lệ việc xong đúng hạn, việc chưa xong, tỷ lệ làm đủ của từng việc lặp lại, số lịch công tác, số việc và ghi chú thêm mới, chi phí AI.
 - Thống kê chi phí AI: nhắn `chi phí` để xem số lần gọi, token vào/ra, tiền (USD và VND) của hôm nay, tháng này, tổng, và dự kiến cả tháng. Tóm tắt sáng có thêm dòng chi phí hôm qua.
 - Lịch công tác của trường: 6:00 và 17:00 mỗi ngày bot đọc PDF "Lịch công tác tuần" trên trang của Viện, tự thêm các lịch có tên bạn hoặc "Lãnh đạo các CTĐT", "Lãnh đạo chương trình", "Toàn thể Giảng viên Viện Công nghệ số", nhắc trước 3 giờ. Xem mục [Lịch công tác](#lịch-công-tác).
+- Đồng bộ Google Calendar: việc đang mở hiện trong lịch riêng "Nhắc việc Zalo", 15 phút cập nhật một lần; có công cụ dọn lịch cũ với bước xem trước và sao lưu. Xem mục [Đồng bộ Google Calendar](#đồng-bộ-google-calendar).
 - Nhắc thư Gmail mới: một Apps Script chạy trong Gmail của bạn, 5 phút kiểm tra một lần, gửi người gửi và tiêu đề những thư quan trọng sang Zalo. Xem mục [Nhắc thư Gmail](#nhắc-thư-gmail). Tắt hoặc bật bằng `tắt gmail`, `bật gmail`.
 - Giờ yên tĩnh 21:00 đến 5:00: không gửi nhắc lẻ.
 - Chỉ trả lời đúng tài khoản Zalo của bạn (`OWNER_CHAT_ID`).
@@ -31,6 +32,7 @@ bot ghi nhớ và nhắc trước hạn. Chạy miễn phí trên Vercel (gói H
 | Hiểu câu | OpenAI Responses API, mô hình `gpt-6-luna`, reasoning effort thấp, trả JSON theo schema (strict). Có thể đổi sang Claude bằng `AI_PROVIDER=anthropic` |
 | Lưu dữ liệu | Upstash Redis, một khoá JSON |
 | Lịch công tác | Đọc trang danh mục bằng HTTP, tải PDF tuần mới nhất, `pypdf` lấy chữ, AI tách thành từng dòng lịch |
+| Google Calendar | Apps Script trong tài khoản Google của bạn đọc `GET /api/calendar` (header `X-Calendar-Secret`), gửi báo cáo dọn lịch qua `POST /api/calendar/report` |
 | Nhắc Gmail | Apps Script trong tài khoản Google của bạn gọi `POST /api/gmail`, có kiểm tra header `X-Gmail-Secret` |
 | Hẹn giờ | Vercel Schedules trong `vercel.json`: `tick` mỗi 15 phút (nhắc, báo trễ hạn, chuyển việc lặp lại), `morning` 5:00, `nag` mỗi 2 giờ 7:00 đến 21:00, `week` 20:00 Chủ nhật, `lichct` 6:00 và 17:00, `month` 8:00 ngày 1 |
 
@@ -81,6 +83,42 @@ lịch đã thêm không còn nữa, bot báo để bạn tự xoá. Nhắn `l�
 Biến tuỳ chọn: `LICH_CT_KEYWORDS` (các cụm cách nhau bằng dấu phẩy, mặc định
 `Nguyễn Trung Kiệt,Lãnh đạo các CTĐT,Lãnh đạo chương trình,Toàn thể Giảng viên Viện Công nghệ số`),
 `LICH_CT_REMIND_MINUTES` (mặc định `180`), `LICH_CT_WEEKS` (mặc định `2`), `LICH_CT_URL`.
+
+## Đồng bộ Google Calendar
+
+Bot không giữ khoá Google nào. Apps Script [`scripts/calendar_apps_script.js`](scripts/calendar_apps_script.js)
+chạy trong tài khoản Google của bạn, 15 phút một lần đọc danh sách việc đang mở từ bot và cập nhật lịch riêng
+"Nhắc việc Zalo" (tự tạo nếu chưa có). Đồng bộ một chiều, từ bot sang Calendar:
+
+- việc có giờ thành sự kiện 30 phút, việc chỉ có ngày thành sự kiện cả ngày, tên dạng `#3 Họp phòng`;
+- việc lặp lại chỉ hiện lần kế tiếp; làm xong thì sự kiện chuyển sang lần sau;
+- việc xong hoặc bị xoá trên bot thì sự kiện tương ứng bị xoá khỏi lịch "Nhắc việc Zalo";
+- sự kiện không có thông báo riêng của Calendar, vì bot đã nhắc qua Zalo;
+- sự kiện bạn tự thêm vào lịch "Nhắc việc Zalo" được giữ nguyên.
+
+Cài đặt:
+
+1. (Tuỳ chọn) Trên Vercel thêm `CALENDAR_SECRET`. Nếu không đặt, bot dùng chung giá trị `GMAIL_SECRET`.
+2. https://script.google.com > **New project**, dán toàn bộ tệp `scripts/calendar_apps_script.js` vào `Code.gs`.
+3. Bên trái, cạnh **Services** bấm **+**, chọn **Google Tasks API**, bấm **Add**.
+4. **Project Settings** > **Script Properties**: thêm `CALENDAR_SECRET` với giá trị giống Vercel
+   (hoặc giá trị `GMAIL_SECRET` nếu bỏ qua bước 1).
+5. Chọn hàm `setup`, bấm **Run**, cấp quyền (Advanced > Go to ... (unsafe) > Allow).
+
+### Dọn lịch cũ (chạy tay, có xem trước)
+
+Phạm vi dọn: sự kiện **bạn tự tạo và không mời ai** trong lịch chính, từ hôm nay đến 365 ngày tới, và các
+việc **chưa hoàn thành** trong Google Tasks. Lời mời họp của người khác và sự kiện có khách mời được giữ lại
+(xoá chúng sẽ gửi thư huỷ cho người khác). Sự kiện đã qua không bị đụng tới.
+
+1. Chạy hàm `xemTruocXoa`. Script gửi danh sách những gì sẽ bị xoá qua Zalo. Chưa xoá gì.
+2. Kiểm tra danh sách. Đồng ý thì chạy hàm `xacNhanXoa` trong 24 giờ. Nếu lịch thay đổi so với lúc xem
+   trước, script dừng và yêu cầu xem trước lại.
+3. Trước khi xoá, script lưu bản sao (JSON) vào Google Drive và gửi đường dẫn qua Zalo.
+
+Khôi phục: sự kiện đã xoá nằm trong **Thùng rác** của Google Calendar (Cài đặt > Thùng rác) 30 ngày.
+Google Tasks không có thùng rác, nội dung các việc đã xoá nằm trong tệp sao lưu trên Drive.
+Đổi phạm vi bằng `CLEANUP_DAYS_AHEAD` và `CLEANUP_COMPLETED_TASKS` trong `CONFIG`.
 
 ## Nhắc thư Gmail
 
