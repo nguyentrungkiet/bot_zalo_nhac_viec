@@ -3,7 +3,7 @@
 import logging
 from datetime import date, datetime, time
 
-from . import config, parser, store, tasks, usage, zalo
+from . import config, notes, parser, store, tasks, usage, zalo
 
 log = logging.getLogger("nhacviec")
 
@@ -34,7 +34,7 @@ def apply(parsed: dict, state: dict, ref: datetime) -> str:
             if not day or not item.get("title"):
                 continue
             t = tasks.add_task(state, item["title"], day, _time(item.get("time")),
-                               item.get("remind_before_minutes") or None, ref)
+                               item.get("remind_before_minutes") or None, ref, item.get("repeat"))
             added.append(t)
         if not added:
             return "Mình chưa rõ ngày của việc này. Bạn ghi thêm ngày giúp mình nhé, ví dụ \"họp 9h sáng mai\"."
@@ -59,6 +59,9 @@ def apply(parsed: dict, state: dict, ref: datetime) -> str:
             return "Không tìm thấy việc đang mở với số đó."
         left = len(tasks.select(state, "today", ref))
         msg = "👍 Đã xong: " + "; ".join(f"#{t['id']} {t['title']}" for t in done)
+        for t in done:
+            if t.get("repeat"):
+                msg += f"\n🔁 Lần tới của #{t['id']}: {tasks.when_label(t, today)}"
         return msg + (f"\nHôm nay còn {left} việc." if left else "\nHôm nay không còn việc nào. Tuyệt!")
 
     if action == "delete":
@@ -84,6 +87,24 @@ def apply(parsed: dict, state: dict, ref: datetime) -> str:
 
     if action == "cost":
         return usage.report(state, ref)
+
+    if action == "note":
+        text = (parsed.get("note_text") or "").strip()
+        if not text:
+            return "Bạn muốn ghi chú gì? Ví dụ: ghi chú: mua mực in"
+        n = notes.add(state, text, ref)
+        return f"📝 Đã ghi chú [{n['id']}]: {n['text']}\nXem tất cả: \"ghi chú\""
+
+    if action == "notes":
+        return notes.fmt_list(state)
+
+    if action == "delete_note":
+        gone = notes.delete(state, ids)
+        return ("🗑 Đã xoá ghi chú: " + "; ".join(f"[{n['id']}] {n['text']}" for n in gone)) if gone \
+            else "Không tìm thấy ghi chú với số đó."
+
+    if action == "week":
+        return tasks.week_text(state, ref, usage.week_line(state, ref))
 
     return parsed.get("reply") or parser.HELP
 
@@ -121,7 +142,12 @@ def handle_update(update: dict, client=None) -> None:
 def run_tick(ref: datetime | None = None) -> int:
     """Gửi các lần nhắc tới hạn. Trả về số tin đã gửi."""
     ref = ref or tasks.now()
-    if tasks.is_quiet(ref) or not config.OWNER_CHAT_ID:
+    if not config.OWNER_CHAT_ID:
+        return 0
+    if tasks.is_quiet(ref):
+        state = store.load()
+        tasks.roll_recurring(state, ref)
+        store.save(state)
         return 0
     state = store.load()
     sent = 0
@@ -129,20 +155,29 @@ def run_tick(ref: datetime | None = None) -> int:
         zalo.send_message(config.OWNER_CHAT_ID, tasks.fmt_reminder(task, rem, ref))
         rem["sent"] = True
         sent += 1
+    late = tasks.overdue_alerts(state, ref)
+    if late:
+        zalo.send_message(config.OWNER_CHAT_ID, tasks.fmt_overdue(late, ref))
+        sent += 1
+    tasks.roll_recurring(state, ref)
     tasks.cleanup(state, ref)
     store.save(state)
     return sent
 
 
 def run_once(kind: str, execution_id: str, ref: datetime | None = None) -> bool:
-    """Tóm tắt sáng ("morning") hoặc nhắc 2 giờ/lần ("nag"), mỗi lần chạy chỉ gửi một tin."""
+    """Tóm tắt sáng ("morning"), nhắc 2 giờ/lần ("nag") hoặc tổng kết tuần ("week").
+    Mỗi lần chạy chỉ gửi một tin."""
     ref = ref or tasks.now()
     if not config.OWNER_CHAT_ID:
         return False
     state = store.load()
     if store.already_seen(state, f"{kind}:{execution_id}"):
         return False
-    if kind == "morning":
+    tasks.roll_recurring(state, ref)
+    if kind == "week":
+        text = tasks.week_text(state, ref, usage.week_line(state, ref))
+    elif kind == "morning":
         text = tasks.morning_text(state, ref)
         cost = usage.yesterday_line(state, ref)
         if cost:

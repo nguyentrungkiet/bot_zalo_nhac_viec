@@ -6,10 +6,24 @@ from datetime import datetime
 
 from . import config, tasks, usage
 
-ACTIONS = ["add", "list", "done", "delete", "reschedule", "help", "cost", "chat"]
+ACTIONS = ["add", "list", "done", "delete", "reschedule", "help", "cost",
+           "note", "notes", "delete_note", "week", "chat"]
 RANGES = ["today", "tomorrow", "week", "overdue", "all"]
 
 NULLABLE_STR = {"anyOf": [{"type": "string"}, {"type": "null"}]}
+NULLABLE_INT = {"anyOf": [{"type": "integer"}, {"type": "null"}]}
+
+REPEAT = {
+    "type": "object",
+    "properties": {
+        "freq": {"type": "string", "enum": ["none", "weekdays", "monthly"]},
+        "weekdays": {"type": "array", "items": {"type": "integer"},
+                     "description": "0 = thứ Hai ... 6 = Chủ nhật; rỗng = mỗi ngày"},
+        "monthday": {**NULLABLE_INT, "description": "ngày trong tháng khi freq = monthly"},
+    },
+    "required": ["freq", "weekdays", "monthday"],
+    "additionalProperties": False,
+}
 
 SCHEMA = {
     "type": "object",
@@ -24,8 +38,9 @@ SCHEMA = {
                     "date": {"type": "string", "description": "YYYY-MM-DD"},
                     "time": {**NULLABLE_STR, "description": "HH:MM 24 giờ, null nếu không nói giờ"},
                     "remind_before_minutes": {"type": "array", "items": {"type": "integer"}},
+                    "repeat": REPEAT,
                 },
-                "required": ["title", "date", "time", "remind_before_minutes"],
+                "required": ["title", "date", "time", "remind_before_minutes", "repeat"],
                 "additionalProperties": False,
             },
         },
@@ -33,9 +48,10 @@ SCHEMA = {
         "new_date": {**NULLABLE_STR, "description": "YYYY-MM-DD"},
         "new_time": {**NULLABLE_STR, "description": "HH:MM"},
         "list_range": {"type": "string", "enum": RANGES},
+        "note_text": {"type": "string"},
         "reply": {"type": "string"},
     },
-    "required": ["action", "tasks", "task_ids", "new_date", "new_time", "list_range", "reply"],
+    "required": ["action", "tasks", "task_ids", "new_date", "new_time", "list_range", "note_text", "reply"],
     "additionalProperties": False,
 }
 
@@ -50,6 +66,10 @@ Chọn action:
 - reschedule: muốn dời hoặc đổi giờ một việc. Ghi task_ids, new_date và/hoặc new_time.
 - help: hỏi cách dùng bot.
 - cost: hỏi về chi phí, số token, tiền AI đã tốn.
+- note: muốn ghi chú nhanh một điều (không có hạn, không cần nhắc). Ghi nội dung vào note_text.
+- notes: muốn xem các ghi chú.
+- delete_note: muốn xoá ghi chú. Ghi số ghi chú vào task_ids.
+- week: muốn xem tổng kết, tóm tắt tuần.
 - chat: các tin khác. Khi đó viết reply ngắn, thân thiện bằng tiếng Việt.
 
 Quy tắc ngày giờ:
@@ -61,8 +81,14 @@ thì chọn giờ hợp lý nhất trong tương lai gần (họp, làm việc t
 - Không nói giờ: time = null.
 - remind_before_minutes: chỉ điền khi người dùng tự nói mức nhắc, ví dụ "nhắc trước 30 phút" là [30], \
 "nhắc trước 2 tiếng và 15 phút" là [120, 15]. Nếu không nói thì để mảng rỗng.
-- title: ngắn gọn, giữ địa điểm và người liên quan, bỏ phần ngày giờ. Ví dụ "Họp giao ban ở P.302".
-Các trường không dùng: mảng rỗng, null, list_range = "all", reply = "".
+- Buổi không kèm giờ: "sáng" là 08:00, "trưa" là 12:00, "chiều" là 15:00, "tối" là 20:00.
+- repeat: việc lặp lại. Không lặp thì freq = "none". Theo ngày trong tuần thì freq = "weekdays" và \
+weekdays là các thứ (0 = thứ Hai, 1 = thứ Ba, 2 = thứ Tư, 3 = thứ Năm, 4 = thứ Sáu, 5 = thứ Bảy, 6 = Chủ nhật). \
+"hằng ngày" là mảng rỗng. "hằng ngày trừ thứ 6" là [0, 1, 2, 3, 5, 6]. "thứ 2 hằng tuần" là [0]. \
+"các ngày trong tuần" là [0, 1, 2, 3, 4]. Hằng tháng thì freq = "monthly" và monthday là ngày trong tháng. \
+Với việc lặp lại, date là lần đầu tiên.
+- title: ngắn gọn, giữ địa điểm và người liên quan, bỏ phần ngày giờ và phần lặp lại. Ví dụ "Họp giao ban ở P.302".
+Các trường không dùng: mảng rỗng, null, list_range = "all", note_text = "", reply = "".
 """
 
 HELP = """Cách dùng bot nhắc việc:
@@ -70,12 +96,17 @@ HELP = """Cách dùng bot nhắc việc:
 • Xem việc: "hôm nay", "mai", "tuần này", "quá hạn", "ds" (tất cả)
 • Xong việc: "xong 3" hoặc "xong 3, 5"
 • Xoá việc: "xoá 3"
+• Việc lặp lại: "điểm danh học sinh 20h mỗi tối trừ thứ 6", "đóng tiền điện ngày 5 hằng tháng"
 • Dời việc: "dời việc 3 sang 10h thứ 5"
+• Ghi chú nhanh: "ghi chú: mua mực in"; xem: "ghi chú"; xoá: "xoá ghi chú 2"
+• Tổng kết tuần: "tổng kết tuần" (bot cũng tự gửi lúc 20:00 Chủ nhật)
 • Xem token và tiền AI đã tốn: "chi phí"
-Bot nhắc trước 1 ngày và 1 giờ, gửi tóm tắt lúc 5:00 sáng và nhắc việc chưa xong mỗi 2 giờ từ 7:00 đến 21:00."""
+Bot nhắc trước 1 ngày và 1 giờ (việc lặp lại: trước 30 phút và đúng giờ), báo ngay khi việc quá hạn,
+gửi tóm tắt lúc 5:00 sáng và nhắc việc chưa xong mỗi 2 giờ từ 7:00 đến 21:00."""
 
 _IDS = r"([#\d][\d\s,#và]*)"
 QUICK = [
+    (re.compile(rf"^(xoá|xóa|xoa)\s+(?:ghi chú|ghi chu|gc|note)\s+{_IDS}$"), "delete_note"),
     (re.compile(rf"^(xong|done|hoàn thành|hoan thanh|ok)\s+{_IDS}$"), "done"),
     (re.compile(rf"^(xoá|xóa|xoa|huỷ|hủy|huy|del)\s+{_IDS}$"), "delete"),
 ]
@@ -86,13 +117,16 @@ QUICK_LIST = {
     "tuần này": "week", "tuan nay": "week", "tuần": "week",
     "quá hạn": "overdue", "qua han": "overdue", "trễ hạn": "overdue",
 }
+QUICK_NOTES = {"ghi chú", "ghi chu", "gc", "notes", "ds ghi chú", "xem ghi chú"}
+QUICK_WEEK = {"tổng kết tuần", "tong ket tuan", "tóm tắt tuần", "tom tat tuan", "/week"}
+NOTE_RE = re.compile(r"^(?:ghi chú|ghi chu|gc|note)\s*[:\-]\s*(.+)$|^(?:ghi chú|ghi chu|gc|note)\s+(.+)$", re.S)
 QUICK_COST = {"chi phí", "chi phi", "chiphi", "token", "/cost", "cost", "tiền ai", "phí"}
 QUICK_HELP = {"help", "/help", "/start", "hướng dẫn", "huong dan", "?", "giúp", "trợ giúp"}
 
 
 def empty(action: str, **kw) -> dict:
     d = {"action": action, "tasks": [], "task_ids": [], "new_date": None, "new_time": None,
-         "list_range": "all", "reply": ""}
+         "list_range": "all", "note_text": "", "reply": ""}
     d.update(kw)
     return d
 
@@ -100,6 +134,13 @@ def empty(action: str, **kw) -> dict:
 def quick_parse(text: str) -> dict | None:
     """Lệnh ngắn không cần AI: nhanh, miễn phí, vẫn chạy khi API AI lỗi."""
     t = " ".join(text.lower().strip().rstrip(".!").split())
+    if t in QUICK_NOTES:
+        return empty("notes")
+    if t in QUICK_WEEK:
+        return empty("week")
+    m = NOTE_RE.match(text.strip())
+    if m and not re.match(r"^(ghi chú|ghi chu)\s+\d", t):
+        return empty("note", note_text=(m.group(1) or m.group(2)).strip())
     if t in QUICK_HELP:
         return empty("help")
     if t in QUICK_COST:
@@ -109,7 +150,7 @@ def quick_parse(text: str) -> dict | None:
     for pattern, action in QUICK:
         m = pattern.match(t)
         if m:
-            ids = [int(x) for x in re.findall(r"\d+", m.group(2))]
+            ids = [int(x) for x in re.findall(r"\d+", m.group(m.lastindex))]
             if ids:
                 return empty(action, task_ids=ids)
     return None
@@ -141,9 +182,10 @@ def _user_message(text: str, state: dict, ref: datetime) -> str:
 def _openai_schema(node):
     """OpenAI strict mode: viết kiểu có thể null bằng mảng type thay cho anyOf."""
     if isinstance(node, dict):
-        if node.get("anyOf") == NULLABLE_STR["anyOf"]:
-            rest = {k: v for k, v in node.items() if k != "anyOf"}
-            return {"type": ["string", "null"], **rest}
+        for nullable in (NULLABLE_STR, NULLABLE_INT):
+            if node.get("anyOf") == nullable["anyOf"]:
+                rest = {k: v for k, v in node.items() if k != "anyOf"}
+                return {"type": [nullable["anyOf"][0]["type"], "null"], **rest}
         return {k: _openai_schema(v) for k, v in node.items()}
     if isinstance(node, list):
         return [_openai_schema(v) for v in node]

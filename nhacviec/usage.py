@@ -90,3 +90,12 @@ def yesterday_line(state: dict, ref: datetime) -> str | None:
     if not b["calls"]:
         return None
     return f"Chi phí AI hôm qua: {num(b['in'] + b['out'])} token, {money(cost_usd(b))}"
+
+
+def week_line(state: dict, ref: datetime) -> str | None:
+    days = _bucket(state)["days"]
+    keys = {(ref.date() - timedelta(days=i)).isoformat() for i in range(7)}
+    b = _sum(v for k, v in days.items() if k in keys)
+    if not b["calls"]:
+        return None
+    return f"💰 Chi phí AI tuần này: {num(b['in'] + b['out'])} token, {money(cost_usd(b))}"

@@ -25,6 +25,11 @@ DEFAULT_REMIND_MINUTES = [
     int(x) for x in _env("DEFAULT_REMIND_MINUTES", "1440,60").split(",") if x.strip()
 ]
 
+# Việc lặp lại mặc định nhắc trước 30 phút và đúng giờ.
+REPEAT_REMIND_MINUTES = [
+    int(x) for x in _env("REPEAT_REMIND_MINUTES", "30,0").split(",") if x.strip()
+]
+
 # Giờ yên tĩnh: không gửi nhắc từ QUIET_START giờ đến QUIET_END giờ.
 QUIET_START = int(_env("QUIET_START", "21"))
 QUIET_END = int(_env("QUIET_END", "5"))
