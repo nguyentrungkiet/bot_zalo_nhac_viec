@@ -699,3 +699,14 @@ def test_lichct_ai_failure_is_reported(monkeypatch):
     assert err == "RuntimeError" and "AI không tách được" in state["runs"]["lichct_error"]
     # PDF chưa được ghi nhận nên lần sau sẽ thử lại
     assert state["lichct"]["pdf"] == {}
+
+
+def test_status_shows_gmail_and_calendar_activity(fresh, monkeypatch):
+    monkeypatch.setattr(config, "CALENDAR_SECRET", "cal-secret")
+    monkeypatch.setattr(tasks, "now", lambda: datetime(2026, 12, 22, 7, 0, tzinfo=TZ))
+    bot.handle_gmail({"emails": [{"id": "m1", "from": "a@b.vn", "subject": "Họp", "date": ""}]},
+                     datetime(2026, 12, 22, 6, 30, tzinfo=TZ))
+    TestClient(app_module.app).get("/api/calendar", headers={"x-calendar-secret": "cal-secret"})
+    text = bot.status_text(store.load(), datetime(2026, 12, 22, 7, 5, tzinfo=TZ))
+    assert "Nhận thư từ Apps Script Gmail: 06:30 22/12" in text
+    assert "Apps Script Calendar đọc việc: 07:00 22/12" in text

@@ -59,7 +59,11 @@ def _calendar_ok(request: Request) -> bool:
 def calendar_feed(request: Request):
     if not _calendar_ok(request):
         return JSONResponse({"error": "unauthorized"}, status_code=401)
-    return gcal.feed(store.load(), tasks.now())
+    state, ref = store.load(), tasks.now()
+    # Ghi giờ Apps Script đọc gần nhất để lệnh "trạng thái" biết đồng bộ Calendar còn chạy.
+    state.setdefault("runs", {})["calendar"] = ref.isoformat()
+    store.save(state)
+    return gcal.feed(state, ref)
 
 
 @app.post("/api/calendar/report")
