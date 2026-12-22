@@ -7,6 +7,7 @@ bot ghi nhớ và nhắc trước hạn. Chạy miễn phí trên Vercel (gói H
 
 - Thêm việc bằng câu tiếng Việt tự nhiên, nhiều việc trong một tin. AI (mặc định OpenAI `gpt-6-luna`) tách tên việc, ngày, giờ, mức nhắc.
 - Nhắc trước 1 ngày và 1 giờ (đổi được từng việc: "nhắc trước 30 phút").
+- Việc chỉ ghi ngày, không ghi giờ ("nộp hồ sơ ngày mai") được đặt hạn 17:00 để có nhắc trước 1 giờ. Nếu 17:00 hôm đó đã qua (hoặc còn dưới 30 phút) thì hạn là cuối ngày. Đổi giờ bằng biến `DEFAULT_TASK_TIME`, để trống để tắt.
 - Việc lặp lại: hằng ngày, theo thứ trong tuần, trừ một số ngày, hằng tháng. Ví dụ "điểm danh học sinh và chấm công trợ giảng 20h mỗi tối trừ thứ 6", "đóng tiền điện ngày 5 hằng tháng". Mặc định nhắc trước 30 phút và đúng giờ; xong lần nào thì bot chuyển sang lần kế tiếp; lần bị bỏ lỡ tự chuyển sang ngày hôm sau.
 - Báo trễ hạn: việc qua hạn mà chưa xong được báo ngay một lần (ngoài giờ yên tĩnh), sau đó tiếp tục có trong tóm tắt sáng và nhắc 2 giờ/lần.
 - Tổng kết tuần: 20:00 Chủ nhật, gồm việc đã xong trong 7 ngày, việc quá hạn, việc 7 ngày tới, số ghi chú, chi phí AI tuần. Xem bất cứ lúc nào bằng `tổng kết tuần`.
