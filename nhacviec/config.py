@@ -34,6 +34,9 @@ REPEAT_REMIND_MINUTES = [
     int(x) for x in _env("REPEAT_REMIND_MINUTES", "30,0").split(",") if x.strip()
 ]
 
+# Việc chỉ ghi ngày (không lặp lại) được đặt hạn lúc giờ này để có nhắc trước 1 giờ. Để trống thì hạn là cuối ngày.
+DEFAULT_TASK_TIME = _env("DEFAULT_TASK_TIME", "17:00")
+
 # Giờ yên tĩnh: không gửi nhắc từ QUIET_START giờ đến QUIET_END giờ.
 QUIET_START = int(_env("QUIET_START", "21"))
 QUIET_END = int(_env("QUIET_END", "5"))

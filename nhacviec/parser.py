@@ -111,7 +111,7 @@ HELP = """Cách dùng bot nhắc việc:
 • Kiểm tra bot (lưu dữ liệu, lần chạy gần nhất): "trạng thái"
 • Lịch công tác trường: bot tự đọc 6:00 và 17:00, thêm lịch có tên bạn, nhắc trước 3 giờ; xem ngay: "lịch công tác"
 • Nhắc thư Gmail mới (cần cài Apps Script): "tắt gmail" / "bật gmail"
-Bot nhắc trước 1 ngày và 1 giờ (việc lặp lại: trước 30 phút và đúng giờ), báo ngay khi việc quá hạn,
+Việc không ghi giờ được đặt hạn 17:00. Bot nhắc trước 1 ngày và 1 giờ (việc lặp lại: trước 30 phút và đúng giờ), báo ngay khi việc quá hạn,
 gửi tóm tắt lúc 5:00 sáng và nhắc việc chưa xong mỗi 2 giờ từ 7:00 đến 21:00."""
 
 _IDS = r"([#\d][\d\s,#và]*)"

@@ -1,7 +1,7 @@
 """Xử lý tin nhắn đến và các lần chạy theo lịch."""
 
 import logging
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 
 from . import config, gmail, lichct, notes, parser, stats, store, tasks, usage, zalo
 
@@ -22,6 +22,14 @@ def _time(s: str | None) -> time | None:
         return None
 
 
+def default_time(day: date, ref: datetime) -> time | None:
+    """Giờ hạn mặc định cho việc chỉ ghi ngày. None (hạn cuối ngày) nếu chưa đặt hoặc giờ đó đã qua."""
+    at = _time(config.DEFAULT_TASK_TIME)
+    if at is None or datetime.combine(day, at, config.TZ) <= ref + timedelta(minutes=30):
+        return None
+    return at
+
+
 def apply(parsed: dict, state: dict, ref: datetime, client=None) -> str:
     """Thực hiện ý định đã phân tích, trả về câu trả lời cho người dùng."""
     action = parsed.get("action")
@@ -33,7 +41,10 @@ def apply(parsed: dict, state: dict, ref: datetime, client=None) -> str:
             day = _date(item.get("date"))
             if not day or not item.get("title"):
                 continue
-            t = tasks.add_task(state, item["title"], day, _time(item.get("time")),
+            at = _time(item.get("time"))
+            if at is None and not tasks.normalize_repeat(item.get("repeat")):
+                at = default_time(day, ref)
+            t = tasks.add_task(state, item["title"], day, at,
                                item.get("remind_before_minutes") or None, ref, item.get("repeat"))
             added.append(t)
         if not added:

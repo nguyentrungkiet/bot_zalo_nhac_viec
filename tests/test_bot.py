@@ -710,3 +710,26 @@ def test_status_shows_gmail_and_calendar_activity(fresh, monkeypatch):
     text = bot.status_text(store.load(), datetime(2026, 12, 22, 7, 5, tzinfo=TZ))
     assert "Nhận thư từ Apps Script Gmail: 06:30 22/12" in text
     assert "Apps Script Calendar đọc việc: 07:00 22/12" in text
+
+
+# ---------- Giờ mặc định cho việc chỉ ghi ngày ----------
+
+def test_date_only_task_gets_default_17h(monkeypatch):
+    state = store.empty_state()
+    morning = datetime(2026, 12, 22, 9, 0, tzinfo=TZ)
+    bot.apply(add_payload(("Sửa paper", "2026-12-23", None, [])), state, morning)
+    t = state["tasks"]["1"]
+    assert t["has_time"] and t["due"] == "2026-12-23T17:00:00+07:00"
+    assert [r["label"] for r in t["reminders"]] == ["trước 1 ngày", "trước 1 giờ"]
+
+    # Hôm nay, khi 17:00 đã qua hoặc còn dưới 30 phút: giữ hạn cuối ngày
+    late = datetime(2026, 12, 22, 16, 45, tzinfo=TZ)
+    bot.apply(add_payload(("Gọi điện", "2026-12-22", None, [])), state, late)
+    assert not state["tasks"]["2"]["has_time"]
+
+    # Có giờ thì giữ giờ; tắt mặc định bằng biến rỗng
+    bot.apply(add_payload(("Họp", "2026-12-23", "09:00", [])), state, morning)
+    assert state["tasks"]["3"]["due"] == "2026-12-23T09:00:00+07:00"
+    monkeypatch.setattr(config, "DEFAULT_TASK_TIME", "")
+    bot.apply(add_payload(("Nộp hồ sơ", "2026-12-24", None, [])), state, morning)
+    assert not state["tasks"]["4"]["has_time"]
